@@ -19,7 +19,7 @@ func (s *Server) commands(w http.ResponseWriter, r *http.Request, a actor) error
 	if err != nil {
 		return err
 	}
-	objects, e := listKinds(s.store.db, "sandbox", "operation", "service", "link", "revoked-grant", "managed-process", "workload-credential")
+	objects, e := listKinds(s.store.db, "sandbox", "operation", "service", "link", "revoked-grant", "managed-process", "workload-credential", sshKeysKind)
 	if e != nil {
 		return e
 	}
@@ -45,11 +45,17 @@ func (s *Server) commands(w http.ResponseWriter, r *http.Request, a actor) error
 	}
 	out := protocol.Desired{Commands: []protocol.Command{}, Sandboxes: []protocol.Sandbox{}, Services: []protocol.Service{}, Links: []protocol.Link{}, RevokedGrants: []string{}, PolicyRevision: revision, GrantPublicKey: s.publicKey(), SupportsListeningPorts: true, SupportsRevocationEvents: true}
 	out.LeaseEpoch = lease.Epoch
+	out.SupportsSSHAccessV1 = true
 	byID := map[string]protocol.Sandbox{}
 	for _, b := range sandboxes {
 		if s.inProject(a, b.Project) && b.NodeID == a.node.ID {
 			out.Sandboxes = append(out.Sandboxes, b)
 			byID[b.ID] = b
+		}
+	}
+	for _, o := range objects {
+		if o.kind == sshKeysKind && byID[o.id].ID != "" {
+			out.SSHTargets = append(out.SSHTargets, o.id)
 		}
 	}
 	out.RevokedGrants, e = s.nodeRevokedGrants(s.store.db, a, objects, byID)
@@ -275,6 +281,7 @@ func (s *Server) commands(w http.ResponseWriter, r *http.Request, a actor) error
 		return e
 	}
 	for _, id := range clearPorts {
+		delete(s.sshReports, id)
 		delete(s.listeningPorts, id)
 	}
 	bindAgentKernels(*a.node, &out)
@@ -344,6 +351,12 @@ func (s *Server) report(w http.ResponseWriter, r *http.Request, a actor) error {
 		n.PeerKey = req.PeerKey
 	}
 	portUpdates := map[string]sandboxListeningPorts{}
+	var staleSSH []string
+	trackSSH := func(b protocol.Sandbox) {
+		if rep, ok := s.sshReports[b.ID]; ok && !rep.matchesSandbox(b) {
+			staleSSH = append(staleSSH, b.ID)
+		}
+	}
 	e := s.tx(func(tx *storeTx) error {
 		if n.OwnerKind == "project" {
 			lease.ExpiresAt = s.now().Add(nodeLeaseTTL)
@@ -521,6 +534,7 @@ func (s *Server) report(w http.ResponseWriter, r *http.Request, a actor) error {
 			if e = put(tx, "sandbox", b.ID, b); e != nil {
 				return e
 			}
+			trackSSH(b)
 			appliedResults[b.ID] = true
 			if b.Observed != "running" || b.Desired != "running" || b.Readiness != "ready" || b.AccessRevoked || b.BootID == "" {
 				portUpdates[b.ID] = sandboxListeningPorts{}
@@ -600,6 +614,7 @@ func (s *Server) report(w http.ResponseWriter, r *http.Request, a actor) error {
 				if e = put(tx, "sandbox", b.ID, b); e != nil {
 					return e
 				}
+				trackSSH(b)
 				portUpdates[b.ID] = sandboxListeningPorts{}
 				continue
 			}
@@ -634,6 +649,7 @@ func (s *Server) report(w http.ResponseWriter, r *http.Request, a actor) error {
 			if e = put(tx, "sandbox", b.ID, b); e != nil {
 				return e
 			}
+			trackSSH(b)
 			if b.Observed == "running" && b.Desired == "running" && b.Readiness == "ready" && !b.AccessRevoked && b.BootID != "" && obs.Workload != nil && len(obs.Workload.ListeningPorts) > 0 {
 				portUpdates[b.ID] = sandboxListeningPorts{
 					bootID:     b.BootID,
@@ -653,6 +669,12 @@ func (s *Server) report(w http.ResponseWriter, r *http.Request, a actor) error {
 	}
 	if n.OwnerKind == "project" {
 		s.setNodeLease(n.ID, lease)
+	}
+	if a.node.PeerKey != n.PeerKey {
+		s.evictNodeSSHReports(n.ID)
+	}
+	for _, id := range staleSSH {
+		delete(s.sshReports, id)
 	}
 	for id, update := range portUpdates {
 		if len(update.ports) == 0 || update.bootID == "" {
