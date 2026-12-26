@@ -66,6 +66,15 @@ func (h *Helper) capacity(exclude string) (protocol.NodeCapacity, error) {
 	return h.measureCapacity(exclude, false)
 }
 func (h *Helper) measureCapacity(exclude string, tenant bool) (protocol.NodeCapacity, error) {
+	unlock, err := runtimeutil.Lock(h.Config.StateDir)
+	if err != nil {
+		return protocol.NodeCapacity{}, err
+	}
+	defer unlock()
+	return h.measureLocked(exclude, tenant)
+}
+
+func (h *Helper) measureLocked(exclude string, tenant bool) (protocol.NodeCapacity, error) {
 	c, err := runtimeutil.HostCapacity(runtimeutil.ExistingCapacityPath(h.Config.StateDir))
 	if err != nil {
 		return c, err
@@ -74,22 +83,49 @@ func (h *Helper) measureCapacity(exclude string, tenant bool) (protocol.NodeCapa
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return c, err
 	}
+	// Resolve outstanding workspace reservations against the same directory
+	// listing used for committed bytes. A concurrent .partial rename can then
+	// never charge the same workspace twice or leave it unaccounted for.
+	pendingWork := make(map[string]int64)
 	for _, entry := range entries {
 		r, err := h.read(entry.Name())
 		if err != nil {
 			return c, err
 		}
-		if !r.Deleted && r.overlay() {
+		if r.Deleted {
+			continue
+		}
+		missingDelta := r.overlay()
+		if missingDelta {
 			if info, err := os.Lstat(filepath.Join(h.root(r), "rootfs-delta.ext4")); err == nil && info.Mode().IsRegular() {
+				missingDelta = false
 				c.CommittedDiskBytes += info.Size()
 				c.ManagedDiskBytes += min(info.Size(), allocatedBytes(info))
 			} else if !errors.Is(err, os.ErrNotExist) {
 				return c, errors.New("invalid root delta")
 			}
 		}
-		// The scheduler can reclaim pool CPU and RAM. Host admission and
-		// replenishment must still include every live blank.
-		if r.Deleted || r.Sandbox.ID == exclude || tenant && r.Blank {
+		if r.Sandbox.ID == exclude {
+			continue
+		}
+		reserved, err := h.launchReserved(r.Sandbox.ID)
+		if err != nil {
+			return c, err
+		}
+		if reserved {
+			pendingWork[r.Sandbox.WorkDiskID+".ext4"] = int64(r.Sandbox.Resources.DiskGiB) * runtimeutil.GiB
+			if missingDelta {
+				c.ReservedDiskBytes += runtimeutil.GiB
+			}
+		}
+		// Only pool CPU and RAM are reclaimable in tenant reports.
+		if tenant && r.Blank {
+			continue
+		}
+		if reserved {
+			c.ReservedVMs++
+			c.ReservedVCPU += r.Sandbox.Resources.VCPU
+			c.ReservedMemoryMiB += r.Sandbox.Resources.MemoryMiB
 			continue
 		}
 		if _, err = h.process(r); err == nil {
@@ -112,6 +148,7 @@ func (h *Helper) measureCapacity(exclude string, tenant bool) (protocol.NodeCapa
 		if err != nil || !info.Mode().IsRegular() {
 			return c, errors.New("cannot verify Firecracker workspace capacity")
 		}
+		delete(pendingWork, entry.Name())
 		c.CommittedDiskBytes += info.Size()
 		// st_blocks includes shared XFS extents. Never count them as private.
 		if _, err = os.Lstat(filepath.Join(h.Config.StateDir, "workdisks", entry.Name()+".shared")); errors.Is(err, os.ErrNotExist) {
@@ -122,6 +159,9 @@ func (h *Helper) measureCapacity(exclude string, tenant bool) (protocol.NodeCapa
 			return c, err
 		}
 	}
+	for _, size := range pendingWork {
+		c.ReservedDiskBytes += size
+	}
 	return c, nil
 }
 
@@ -129,11 +169,12 @@ func checkAdmission(limits protocol.NodeLimits, perVM protocol.VMLimits, c proto
 	if !perVM.Allows(r) || r.VCPU > 1 && r.VCPU%2 != 0 {
 		return errors.New("sandbox exceeds configured Firecracker resource budget or vCPU topology")
 	}
-	if c.RunningVMs+1 > limits.MaxVMs ||
-		c.AllocatedVCPU+r.VCPU > min(c.TotalVCPU, limits.MaxVCPU) ||
-		c.AllocatedMemoryMiB+r.MemoryMiB > min(c.TotalMemoryMiB, limits.MaxMemoryMiB) {
+	if c.RunningVMs+c.ReservedVMs+1 > limits.MaxVMs ||
+		c.AllocatedVCPU+c.ReservedVCPU+r.VCPU > min(c.TotalVCPU, limits.MaxVCPU) ||
+		c.AllocatedMemoryMiB+c.ReservedMemoryMiB+r.MemoryMiB > min(c.TotalMemoryMiB, limits.MaxMemoryMiB) {
 		return errors.New("target node Firecracker CPU, memory or VM budget reached")
 	}
+	additionalDisk += c.ReservedDiskBytes
 	if c.CommittedDiskBytes+additionalDisk > int64(limits.MaxDiskGiB)*runtimeutil.GiB ||
 		c.DiskFreeBytes < (int64(limits.MinFreeDiskGiB)+5)*runtimeutil.GiB+max(0, c.CommittedDiskBytes-c.ManagedDiskBytes)+additionalDisk {
 		return errors.New("target node Firecracker workspace or free disk budget reached")
@@ -141,8 +182,10 @@ func checkAdmission(limits protocol.NodeLimits, perVM protocol.VMLimits, c proto
 	return nil
 }
 
-func (h *Helper) admit(r protocol.Sandbox) error {
-	c, err := h.capacity(r.ID)
+// Caller holds the catalog lock.
+func (h *Helper) admit(rec fcRecord) error {
+	r := rec.Sandbox
+	c, err := h.measureLocked(r.ID, false)
 	if err != nil {
 		return err
 	}
@@ -153,9 +196,11 @@ func (h *Helper) admit(r protocol.Sandbox) error {
 	} else if err != nil {
 		return err
 	}
-	if rec, err := h.read(r.ID); err == nil && rec.overlay() {
+	if rec.overlay() {
 		if _, err = os.Lstat(filepath.Join(h.root(rec), "rootfs-delta.ext4")); errors.Is(err, os.ErrNotExist) {
 			additional += runtimeutil.GiB
+		} else if err != nil {
+			return err
 		}
 	}
 	return checkAdmission(h.limits(), h.vmLimits(), c, r.Resources, additional)
