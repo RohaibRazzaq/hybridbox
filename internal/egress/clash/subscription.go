@@ -34,6 +34,9 @@ func valid(u *url.URL) bool {
 	return u != nil && u.Scheme == "https" && u.Hostname() != "" && u.User == nil && (u.Port() == "" || u.Port() == "443") && u.Fragment == ""
 }
 func fetch(ctx context.Context, raw string, protected []string) ([]byte, error) {
+	return fetchWith(ctx, raw, protected, nil)
+}
+func fetchWith(ctx context.Context, raw string, protected []string, wrap func(http.RoundTripper) http.RoundTripper) ([]byte, error) {
 	req, err := http.NewRequestWithContext(ctx, "GET", raw, nil)
 	if err != nil || !valid(req.URL) {
 		return nil, unavailable
@@ -41,14 +44,30 @@ func fetch(ctx context.Context, raw string, protected []string) ([]byte, error) 
 	req.Header.Set("User-Agent", "hbx-subscription/1")
 	tr := &http.Transport{DisableKeepAlives: true, MaxResponseHeaderBytes: 32768, TLSClientConfig: &tls.Config{MinVersion: tls.VersionTLS12},
 		DialContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
-			pinned, err := egress.PinEndpoint(ctx, addr, protected)
+			pinned, err := egress.PinEndpoints(ctx, addr, protected)
 			if err != nil {
 				return nil, unavailable
 			}
-			return (&net.Dialer{}).DialContext(ctx, "tcp", pinned)
+			for i, ip := range pinned {
+				budget := 15 * time.Second
+				if deadline, ok := ctx.Deadline(); ok {
+					budget = time.Until(deadline)
+				}
+				attempt, cancel := context.WithTimeout(ctx, budget/time.Duration(len(pinned)-i))
+				conn, err := (&net.Dialer{}).DialContext(attempt, "tcp", ip)
+				cancel()
+				if err == nil {
+					return conn, nil
+				}
+			}
+			return nil, unavailable
 		}}
 	defer tr.CloseIdleConnections()
-	c := http.Client{Transport: tr, Timeout: 15 * time.Second, CheckRedirect: func(next *http.Request, via []*http.Request) error {
+	var rt http.RoundTripper = tr
+	if wrap != nil {
+		rt = wrap(tr)
+	}
+	c := http.Client{Transport: rt, Timeout: 15 * time.Second, CheckRedirect: func(next *http.Request, via []*http.Request) error {
 		next.Header.Del("Referer")
 		if len(via) > 3 || !valid(next.URL) {
 			return unavailable
@@ -76,9 +95,9 @@ func fetch(ctx context.Context, raw string, protected []string) ([]byte, error) 
 func rewrite(ctx context.Context, body []byte, protected []string, port int, secret string) ([]byte, error) {
 	var doc struct {
 		Proxies []struct {
-			Type, Server, Username, Password, Cipher, UUID, Network, SNI string
-			Port                                                         int
-			TLS                                                          bool
+			Type, Server, Username, Password, Cipher, UUID, Network, SNI, Servername string
+			Port                                                                     int
+			TLS                                                                      bool
 		}
 	}
 	if len(body) > maxBody || yaml.Unmarshal(body, &doc) != nil || len(doc.Proxies) == 0 || len(doc.Proxies) > 512 {
@@ -121,12 +140,15 @@ func rewrite(ctx context.Context, body []byte, protected []string, port int, sec
 		}
 		pinned, err := egress.PinEndpoint(ctx, net.JoinHostPort(n.Server, strconv.Itoa(n.Port)), protected)
 		if err != nil {
-			return nil, unavailable
+			continue
 		}
 		ip, _, _ := net.SplitHostPort(pinned)
 		node["server"] = ip
 		if n.TLS || n.Type == "trojan" {
 			sni := n.SNI
+			if (n.Type == "vmess" || n.Type == "vless") && n.Servername != "" {
+				sni = n.Servername
+			}
 			if sni == "" {
 				sni = n.Server
 			}
@@ -172,7 +194,7 @@ func Run(ctx context.Context, d *egress.Daemon, link, path, digest string) error
 	}
 	sum := sha256.New()
 	_, err = io.Copy(io.MultiWriter(dst, sum), io.LimitReader(src, 256<<20))
-	if dst.Close() != nil || err != nil || hex.EncodeToString(sum.Sum(nil)) != digest {
+	if dst.Close() != nil || err != nil || hex.EncodeToString(sum.Sum(nil)) != strings.ToLower(digest) {
 		return unavailable
 	}
 	protected := append([]string{}, d.Protected...)

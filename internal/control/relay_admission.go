@@ -70,7 +70,7 @@ func (s *Server) relayAdmission(w http.ResponseWriter, r *http.Request) error {
 		if !ok || s.projectOf(target.Project) != project || (target.OwnerKind == "project" && g.TargetLeaseEpoch < 1) {
 			continue
 		}
-		allowed, err := s.relayNodeAllowed(target, g.TargetLeaseEpoch)
+		allowed, err := s.relayNodeAllowed(target, relayTargetEpoch(g))
 		if err != nil {
 			return err
 		}
@@ -134,4 +134,13 @@ func (s *Server) relayNodeAllowed(n protocol.Node, epoch int64) (bool, error) {
 		}
 	}
 	return true, nil
+}
+
+// Egress grants bind the daemon session epoch, checked by AllowEgressGrant.
+// The project node lease must be active but has an independent generation.
+func relayTargetEpoch(g protocol.Grant) int64 {
+	if g.Action == "egress" {
+		return 0
+	}
+	return g.TargetLeaseEpoch
 }

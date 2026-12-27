@@ -1,6 +1,8 @@
 package clash
 
 import (
+	"io"
+	"net/http"
 	"net/url"
 	"strings"
 	"testing"
@@ -35,5 +37,57 @@ func TestOnlyPinnedProxies(t *testing.T) {
 	}
 	if _, err := rewrite(t.Context(), make([]byte, maxBody+1), nil, 1, ""); err == nil {
 		t.Fatal("oversize YAML")
+	}
+}
+
+type redirectTransport func(*http.Request) (*http.Response, error)
+
+func (f redirectTransport) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+func TestSubscriptionRedirectLimits(t *testing.T) {
+	for _, tc := range []struct {
+		hops, size int
+		target     string
+		ok         bool
+	}{
+		{3, maxBody, "https://next.example/sub", true}, {4, 1, "https://next.example/sub", false}, {1, 1, "https://next.example:444/sub", false}, {0, maxBody + 1, "", false},
+	} {
+		calls := 0
+		tr := redirectTransport(func(r *http.Request) (*http.Response, error) {
+			if r.Header.Get("Referer") != "" {
+				t.Fatal("leaked referer")
+			}
+			calls++
+			res := &http.Response{StatusCode: 200, Header: make(http.Header), Body: io.NopCloser(strings.NewReader(strings.Repeat("x", tc.size))), Request: r}
+			if calls <= tc.hops {
+				res.StatusCode = 302
+				res.Header.Set("Location", tc.target)
+			}
+			return res, nil
+		})
+		_, err := fetchWith(t.Context(), "https://example.org/sub?private=1", nil, func(http.RoundTripper) http.RoundTripper { return tr })
+		if (err == nil) != tc.ok || calls > 4 {
+			t.Fatal(tc, err, calls)
+		}
+	}
+	for _, target := range []string{"https://127.0.0.1/sub", "https://sub.blocked.example/sub"} {
+		wrap := func(real http.RoundTripper) http.RoundTripper {
+			return redirectTransport(func(r *http.Request) (*http.Response, error) {
+				if r.URL.Host == "example.org" {
+					return &http.Response{StatusCode: 302, Header: http.Header{"Location": []string{target}}, Body: http.NoBody, Request: r}, nil
+				}
+				return real.RoundTrip(r)
+			})
+		}
+		if _, err := fetchWith(t.Context(), "https://example.org/start", []string{" .BLOCKED.example "}, wrap); err == nil {
+			t.Fatal(target)
+		}
+	}
+}
+func TestSubscriptionSkipsPlaceholder(t *testing.T) {
+	raw := []byte("proxies:\n  - {type: http, server: 127.0.0.1, port: 7890}\n  - {type: vless, server: 8.8.8.8, port: 443, uuid: id, tls: true, servername: cdn.example}\n")
+	cfg, err := rewrite(t.Context(), raw, nil, 7891, "secret")
+	if err != nil || !strings.Contains(string(cfg), `"servername":"cdn.example"`) {
+		t.Fatal(err)
 	}
 }

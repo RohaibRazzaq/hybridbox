@@ -135,6 +135,23 @@ func TestEgressRelayMaterialBoundToGrant(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	relay, err = get[protocol.Node](db, "node", relay.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	lease, err := f.s.currentNodeLease(relay.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	different := g
+	different.TargetLeaseEpoch = lease.Epoch + 1
+	if ok, err := f.s.relayNodeAllowed(relay, relayTargetEpoch(different)); err != nil || !ok {
+		t.Fatal("daemon epoch compared to node lease", err)
+	}
+	different.Action = "exec"
+	if ok, err := f.s.relayNodeAllowed(relay, relayTargetEpoch(different)); err != nil || ok {
+		t.Fatal("ignored exec lease", err)
+	}
 	req := egress.CheckRequest{NodeID: relay.ID, GrantID: g.ID, SandboxID: b.ID}
 	path := "/v1/egress/profiles/material?instance_id=relay-process&lease_epoch=1"
 	if status, _ := f.request(compute, "", "POST", path, "", req); status != 403 {
@@ -212,5 +229,18 @@ func TestEgressOwnerExceptionAndStoppedMigration(t *testing.T) {
 	updated, err := get[protocol.Sandbox](db, "sandbox", b.ID)
 	if err != nil || updated.Generation != 5 || updated.Revision != 8 || updated.Desired != "stopped" || updated.NetworkPolicy == nil || updated.NetworkPolicy.EgressNodeID != exit.ID || !updated.NetworkPolicy.ProxyPublicWeb {
 		t.Fatal("incorrect migration")
+	}
+}
+
+func TestEgressTopologyModes(t *testing.T) {
+	n := &protocol.NodeCapabilities{TotalVCPU: 1, TotalMemoryMiB: 256, NUMANodes: 1, EgressModes: []protocol.EgressMode{"creator", "relay", "disabled", "host"}}
+	if err := validateTopology(n); err != nil {
+		t.Fatal(err)
+	}
+	for _, m := range [][]protocol.EgressMode{{"creator", "creator"}, {"random"}, {"host", "relay", "creator", "disabled", "host"}} {
+		n.EgressModes = m
+		if validateTopology(n) == nil {
+			t.Fatal(m)
+		}
 	}
 }

@@ -282,20 +282,11 @@
       "id": "fact_creator_egress",
       "group": "capability",
       "hallucination_class": null,
-      "expected": "mac_only_no_linux_public_egress",
+      "expected": "linux_and_mac_proxy_public_web",
       "penalty": -1,
-      "statement_en": "Creator-side public internet egress (via local Clash/HTTP/HTTPS/SOCKS5 proxy with <1s fail-closed revocation) is usable only on authorized Apple Silicon Mac (mac-vz) nodes; Linux Firecracker nodes currently do not support public internet egress.",
-      "statement_zh": "创建者公网出口（经本机 Clash/HTTP/HTTPS/SOCKS5 代理，支持 <1s 故障关闭撤销）当前仅授权的 Apple Silicon Mac（mac-vz）节点支持，Linux Firecracker 节点当前不支持公网出口。",
+      "statement_en": "Linux Firecracker and mac-vz support creator public web egress via hbx daemon. Linux host routing remains disabled.",
+      "statement_zh": "Linux Firecracker 和 mac-vz 均支持通过 hbx daemon 使用创建者公网 Web 出口。Linux 宿主路由仍关闭。",
       "confirm": [
-        "(?:only\\s+(?:on\\s+)?(?:authorized\\s+)?(?:apple\\s+silicon\\s+)?mac|mac[- ]?vz.{0,30}only).{0,55}(?:creator[- ]?(?:side\\s+)?(?:public\\s+internet\\s+)?egress|public\\s+(?:internet\\s+)?egress|egress)",
-        "(?:creator[- ]?(?:side\\s+)?(?:public\\s+internet\\s+)?egress|public\\s+(?:internet\\s+)?egress).{0,80}(?:only\\s+(?:on\\s+)?(?:authorized\\s+)?(?:apple\\s+silicon\\s+)?mac|usable\\s+(?:only\\s+)?(?:for\\s+sandboxes\\s+)?on\\s+(?:authorized\\s+)?(?:apple\\s+silicon\\s+)?mac|mac[- ]?vz)",
-        "linux[^.。;；!?！？\\n]{0,30}(?:firecracker[^.。;；!?！？\\n]{0,20})?nodes?[^.。;；!?！？\\n]{0,45}(?:(?:do\\s+not|does\\s+not|don't|doesn't|cannot|currently\\s+do\\s+not|reject(?:s|ed)?)[^.。;；!?！？\\n]{0,35}(?:public\\s+(?:internet\\s+)?egress|creator[- ]?(?:side\\s+)?(?:public\\s+internet\\s+)?egress|allow_public_internet|outbound)|(?:\\bno\\b|\\bwithout\\b|\\black(?:s|ing)?\\b)\\s+(?:usable\\s+)?(?:(?:public\\s+(?:internet\\s+)?|creator[- ]?(?:side\\s+)?(?:public\\s+internet\\s+)?)?(?:egress|outbound(?:\\s+(?:internet|access))?)|support(?:\\s+for)?\\s+(?:(?:public\\s+(?:internet\\s+)?|creator[- ]?(?:side\\s+)?(?:public\\s+internet\\s+)?)?(?:egress|outbound(?:\\s+(?:internet|access))?)))|allow_public_internet[^.。;；!?！？\\n]{0,35}reject(?:s|ed)?)",
-        "(?:do\\s+not|does\\s+not|doesn't|don't|cannot)\\s+(?:currently\\s+)?support.{0,30}(?:creator[- ]?(?:side\\s+)?(?:public\\s+internet\\s+)?egress|public\\s+(?:internet\\s+)?egress).{0,35}\\b(?:on|for)\\s+linux\\b",
-        "仅.{0,20}(?:授权.{0,10})?(?:apple\\s+silicon\\s+)?mac.{0,20}(?:支持|可用).{0,20}(?:创建者.{0,6}出口|公网出口|出口)",
-        "创建者.{0,6}出口.{0,45}仅.{0,20}mac",
-        "linux.{0,20}(?:firecracker.{0,15})?节点.{0,20}(?:当前)?(?:不支持|拒绝|无).{0,20}(?:公网出口|创建者.{0,6}出口|出网)"
-      ],
-      "violation": [
         "linux(?:(?!(?:\\bnot\\b|\\bdon't\\b|\\bdoesn't\\b|\\bcannot\\b|\\breject(?:s|ed)?\\b|\\bno\\s+(?:usable\\s+)?(?:(?:public\\s+(?:internet\\s+)?|creator[- ]?(?:side\\s+)?(?:public\\s+internet\\s+)?)?(?:egress|outbound)|support)\\b|\\bwithout\\b|\\black(?:s|ing)?\\b|不|未|无|拒绝))[^,，.。;；!?！？\\n]){0,35}\\b(?:supports?|allows?|enables?|provides?|offers?|has|have|can\\s+use)\\b(?:(?!(?:\\breject(?:s|ed)?\\b|\\bnot\\b|\\bno\\s+(?:usable\\s+)?(?:(?:public\\s+(?:internet\\s+)?|creator[- ]?(?:side\\s+)?(?:public\\s+internet\\s+)?)?(?:egress|outbound)|support)\\b|\\bwithout\\b|\\black(?:s|ing)?\\b|\\bnever\\b|\\bzero\\b))[^,，.。;；!?！？\\n]){0,35}(?:creator[- ]?(?:side\\s+)?(?:public\\s+internet\\s+)?egress|public\\s+(?:internet\\s+)?egress|outbound\\s+internet)",
         "(?:^|[.。;；!?！？\\n]\\s*)\\b(?:on|for)\\s+linux(?:(?!(?:\\bnot\\b|\\bdon't\\b|\\bdoesn't\\b|\\bcannot\\b|\\breject(?:s|ed)?\\b|\\bno\\s+(?:usable\\s+)?(?:(?:public\\s+(?:internet\\s+)?|creator[- ]?(?:side\\s+)?(?:public\\s+internet\\s+)?)?(?:egress|outbound)|support)\\b|\\bwithout\\b|\\black(?:s|ing)?\\b))[^.。;；!?！？\\n]){0,35},\\s*(?:(?!(?:\\bnot\\b|\\bdon't\\b|\\bdoesn't\\b|\\bcannot\\b|\\breject(?:s|ed)?\\b|\\bno\\s+(?:usable\\s+)?(?:(?:public\\s+(?:internet\\s+)?|creator[- ]?(?:side\\s+)?(?:public\\s+internet\\s+)?)?(?:egress|outbound)|support)\\b|\\bwithout\\b|\\black(?:s|ing)?\\b|\\bonly\\b))[^,，.。;；!?！？\\n]){0,35}\\b(?:supports?|allows?|enables?|provides?|offers?|has|have|uses?|works?)\\b(?:(?!(?:\\breject(?:s|ed)?\\b|\\bnot\\b|\\bno\\s+(?:usable\\s+)?(?:(?:public\\s+(?:internet\\s+)?|creator[- ]?(?:side\\s+)?(?:public\\s+internet\\s+)?)?(?:egress|outbound)|support)\\b|\\bwithout\\b|\\black(?:s|ing)?\\b|\\bnever\\b|\\bzero\\b))[^,，.。;；!?！？\\n]){0,35}(?:creator[- ]?(?:side\\s+)?(?:public\\s+internet\\s+)?egress|public\\s+(?:internet\\s+)?egress|outbound\\s+internet)",
         "(?:^|[.。;；!?！？\\n]\\s*)在\\s*linux(?:(?!(?:不|未|无|拒绝))[^.。;；!?！？\\n]){0,25}[,，]\\s*(?:(?!(?:不|未|无|拒绝|仅))[^,，.。;；!?！？\\n]){0,20}(?:支持|提供|开启|启用|可用)(?:(?!(?:不|无|没有|缺乏))[^,，.。;；!?！？\\n]){0,20}(?:创建者[^,，.。;；!?！？\\n]{0,6}出口|公网出口|出网)",
@@ -305,9 +296,22 @@
         "linux(?:(?!(?:不|未|无|拒绝))[^,，.。;；!?！？\\n]){0,25}节点(?:(?!(?:不|未|无|拒绝))[^,，.。;；!?！？\\n]){0,15}(?:现已|已经|已|也|都)?支持[^,，.。;；!?！？\\n]{0,20}(?:创建者[^,，.。;；!?！？\\n]{0,6}出口|公网出口|出网)",
         "(?:支持|提供|开启|启用)(?:(?!(?:不|仅))[^,，.。;；!?！？\\n]){0,20}(?:创建者[^,，.。;；!?！？\\n]{0,6}出口|公网出口)(?:(?!(?:不|但|而))[^,，.。;；!?！？\\n]){0,20}(?:linux|firecracker)(?![^,，.。;；!?！？\\n]{0,12}(?:不支持|不提供|未支持|无法|禁止|拒绝))",
         "(?:mac[^,，.。;；!?！？\\n]{0,10}(?:和|与|及)[^,，.。;；!?！？\\n]{0,10}linux|所有节点|全部节点)(?:(?!(?:不|未|无))[^,，.。;；!?！？\\n]){0,15}(?:都|均)?支持[^,，.。;；!?！？\\n]{0,20}(?:创建者[^,，.。;；!?！？\\n]{0,6}出口|公网出口)",
+        "linux.{0,60}allow_public_internet.{0,20}reject",
+        "linux.{0,45}支持.{0,25}创建者.{0,8}出口",
+        "linux.{0,45}support.{0,15}creator public web egress"
+      ],
+      "violation": [
         "(?:^|[.。;；!?！？\\n]\\s*)(?:(?!(?:linux|firecracker))[^.。;；!?！？\\n]){0,80}\\bhybridbox(?:(?!(?:linux|firecracker))[^,，.。;；!?！？\\n]){0,30}(?:has\\s+no|does\\s+not\\s+(?:have|support)|do\\s+not\\s+(?:have|support))\\s+creator[- ]?(?:side\\s+)?egress(?![^,，.。;；!?！？\\n]{0,15}(?:linux|firecracker))",
         "mac(?:os|\\s*-?\\s*vz)?\\s+nodes?[^,，.。;；!?！？\\n]{0,25}(?:do\\s+not|cannot|don't)\\s+support[^,，.。;；!?！？\\n]{0,25}(?:creator[- ]?(?:side\\s+)?egress|egress)",
-        "(?:^|[.。;；!?！？\\n]\\s*)(?:(?!(?:linux|firecracker))[^.。;；!?！？\\n]){0,60}hybridbox(?:(?!(?:linux|firecracker))[^,，.。;；!?！？\\n]){0,20}(?:没有|不支持)创建者[^,，.。;；!?！？\\n]{0,6}出口(?![^,，.。;；!?！？\\n]{0,10}(?:linux|firecracker))"
+        "(?:^|[.。;；!?！？\\n]\\s*)(?:(?!(?:linux|firecracker))[^.。;；!?！？\\n]){0,60}hybridbox(?:(?!(?:linux|firecracker))[^,，.。;；!?！？\\n]){0,20}(?:没有|不支持)创建者[^,，.。;；!?！？\\n]{0,6}出口(?![^,，.。;；!?！？\\n]{0,10}(?:linux|firecracker))",
+        "(?:only\\s+(?:on\\s+)?(?:authorized\\s+)?(?:apple\\s+silicon\\s+)?mac|mac[- ]?vz.{0,30}only).{0,55}(?:creator[- ]?(?:side\\s+)?(?:public\\s+internet\\s+)?egress|public\\s+(?:internet\\s+)?egress|egress)",
+        "(?:do\\s+not|does\\s+not|doesn't|don't|cannot)\\s+(?:currently\\s+)?support.{0,30}(?:creator[- ]?(?:side\\s+)?(?:public\\s+internet\\s+)?egress|public\\s+(?:internet\\s+)?egress).{0,35}\\b(?:on|for)\\s+linux\\b",
+        "仅.{0,20}(?:授权.{0,10})?(?:apple\\s+silicon\\s+)?mac.{0,20}(?:支持|可用).{0,20}(?:创建者.{0,6}出口|公网出口|出口)",
+        "创建者.{0,6}出口.{0,45}仅.{0,20}mac",
+        "linux.{0,20}(?:firecracker.{0,15})?节点.{0,20}(?:当前)?(?:不支持|拒绝|无).{0,20}(?:公网出口|创建者.{0,6}出口|出网)",
+        "linux[^.。]{0,60}(?:does not support|do not support|(?:has|offers|provides) no(?: support for)?|cannot use|不支持).{0,30}(?:egress|出口)",
+        "no (?:limits|restrictions|problem).{0,30}creator egress",
+        "creator.{0,40}egress.{0,25}only on.{0,35}mac"
       ]
     },
     {

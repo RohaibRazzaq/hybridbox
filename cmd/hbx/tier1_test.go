@@ -378,3 +378,68 @@ func TestCompletionAndReleaseInputs(t *testing.T) {
 		}
 	}
 }
+
+func TestEgressCLI(t *testing.T) {
+	if commaList(" , ") != nil || !reflect.DeepEqual(commaList(" a , b,,"), []string{"a", "b"}) {
+		t.Fatal("comma list")
+	}
+	path := filepath.Join(t.TempDir(), "proxy")
+	secret := "https://u:synthetic@proxy.example:443/"
+	if err := client.WritePrivateFile(path, []byte(secret)); err != nil {
+		t.Fatal(err)
+	}
+	var count atomic.Int32
+	cfg := remoteCLIConfig(t, func(w http.ResponseWriter, r *http.Request) {
+		enc := json.NewEncoder(w)
+		switch r.Method + " " + r.URL.Path {
+		case "GET /v1/egress/nodes":
+			fmt.Fprint(w, `{"nodes":[{"node_id":"laptop"}]}`)
+		case "GET /v1/sandboxes":
+			fmt.Fprint(w, `[{"id":"box","revision":7}]`)
+		case "POST /v1/egress/set":
+			var req map[string]any
+			if json.NewDecoder(r.Body).Decode(&req) != nil || req["creator"] != "laptop" || req["sandbox_id"] != "box" || req["revision"] != float64(7) {
+				t.Error("migration")
+			}
+			fmt.Fprint(w, `{"ok":true}`)
+		case "POST /v1/egress/profiles":
+			var req map[string]string
+			if json.NewDecoder(r.Body).Decode(&req) != nil || req["url"] != secret {
+				t.Error("missing proxy")
+			}
+			fmt.Fprint(w, `{"id":"egp-test"}`)
+		case "GET /v1/catalog":
+			n := protocol.Node{ID: "n", LastSeen: time.Now(), Status: &protocol.NodeStatus{Phase: "ready", Environments: []protocol.Environment{{ID: "dev", Arch: "arm64"}}}, Capabilities: []protocol.Capability{{Arch: "arm64", Runtime: "mac-vz", Available: true, NetworkIsolation: true}}}
+			enc.Encode(protocol.Catalog{Nodes: []protocol.Node{n}})
+		case "POST /v1/sandboxes":
+			var b protocol.Sandbox
+			if json.NewDecoder(r.Body).Decode(&b) != nil || b.NetworkPolicy == nil {
+				t.Error("missing policy")
+				return
+			}
+			p := b.NetworkPolicy
+			want := map[string]string{"creator": "creator", "clash": "relay", "relay": "relay", "host": "host"}[b.Name]
+			if string(p.EgressMode) != want || p.Validate() != nil || p.ProxyPublicWeb != (want != "host") || want == "relay" && p.EgressProfileID != "egp-test" {
+				t.Error("wrong policy", p)
+			}
+			count.Add(1)
+			enc.Encode(protocol.Operation{ID: "op-create", SandboxID: "box"})
+		default:
+			t.Error(r.URL)
+			http.NotFound(w, r)
+		}
+	})
+	for _, args := range []string{"egress nodes --json", "egress profile --stdin", "egress set box --creator laptop", "create creator --no-wait --egress creator --egress-node laptop", "create clash --no-wait --egress clash --egress-node managed --clash-file", "create relay --no-wait --egress relay --egress-node managed --egress-profile egp-test", "create host --no-wait --egress host"} {
+		argv := strings.Fields(args)
+		if strings.HasSuffix(args, "--clash-file") {
+			argv = append(argv, path)
+		}
+		out, stderr, err := callRemoteCLI(cfg, argv, secret)
+		if err != nil || strings.Contains(out+stderr, "synthetic") {
+			t.Fatal(args, err)
+		}
+	}
+	if count.Load() != 4 {
+		t.Fatal(count.Load())
+	}
+}

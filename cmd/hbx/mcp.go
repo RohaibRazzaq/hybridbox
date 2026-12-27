@@ -71,6 +71,7 @@ Control overrides may precede or follow mcp. Only use trusted control endpoints.
 
 type toolArgs struct {
 	Sandbox, Node, Name, Runtime, Environment, Tier string
+	Egress, EgressNode, Profile                     string
 	Argv                                            []string
 }
 
@@ -86,7 +87,7 @@ func (a *toolArgs) parse(raw json.RawMessage, props fields, required []string) e
 			return fmt.Errorf("%w: missing %s", mcp.ErrArguments, key)
 		}
 	}
-	ids := map[string]*string{"sandbox_id": &a.Sandbox, "node_id": &a.Node, "name": &a.Name, "environment_id": &a.Environment}
+	ids := map[string]*string{"egress": &a.Egress, "egress_node_id": &a.EgressNode, "egress_profile_id": &a.Profile, "sandbox_id": &a.Sandbox, "node_id": &a.Node, "name": &a.Name, "environment_id": &a.Environment}
 	for key, value := range input {
 		if _, ok := props[key]; !ok || string(value) == "null" {
 			return fmt.Errorf("%w: unexpected or null field %q", mcp.ErrArguments, key)
@@ -134,6 +135,11 @@ func sandboxTools(open func() (*client.Client, error)) []mcp.Tool {
 			if err := args.parse(raw, props, required); err != nil {
 				return nil, err
 			}
+			if name == "create_sandbox" {
+				if _, err := args.egressPolicy(); err != nil {
+					return nil, err
+				}
+			}
 			c, err := open()
 			if err != nil {
 				return nil, err
@@ -144,11 +150,11 @@ func sandboxTools(open func() (*client.Client, error)) []mcp.Tool {
 	}
 	return []mcp.Tool{
 		tool("list_sandboxes", "List authorized sandbox IDs, names and status in this project.", fields{}),
-		tool("create_sandbox", "Request an S1 microVM on an organization-controlled project node. Supply node and environment IDs from hbx catalog.", fields{
-			"name": id, "node_id": id, "environment_id": id,
+		tool("create_sandbox", "Request an S1 microVM on an organization-controlled project node. Supply node and environment IDs from hbx catalog. Creator requires egress_node_id. Relay also requires a sealed egress_profile_id.", fields{
+			"name": id, "node_id": id, "environment_id": id, "egress": fields{"type": "string", "enum": []string{"creator", "offline", "relay"}}, "egress_node_id": id, "egress_profile_id": id,
 			"runtime":       fields{"type": "string", "enum": []string{"linux-firecracker", "mac-vz"}, "default": "linux-firecracker"},
 			"security_tier": fields{"type": "string", "enum": []string{"s1"}, "default": "s1"},
-		}, "name", "node_id", "environment_id"),
+		}, "name", "node_id", "environment_id", "egress"),
 		tool("exec", "Execute argv in the guest without a shell and return stdout, stderr and exit_code. Never retry an unknown result.", fields{"sandbox_id": id, "argv": fields{"type": "array", "items": fields{"type": "string"}, "minItems": 1}}, "sandbox_id", "argv"),
 		tool("create_snapshot", "Request an encrypted Type A workspace snapshot.", fields{"sandbox_id": id, "name": id}, "sandbox_id"),
 		tool("delete_sandbox", "Destroy sandbox compute at its current revision. This operation is destructive.", sandbox, "sandbox_id"),
@@ -207,9 +213,30 @@ func (a toolArgs) call(ctx context.Context, c *client.Client, name string) (any,
 	return nil, mcp.ErrArguments
 }
 
+func (a toolArgs) egressPolicy() (*protocol.NetworkPolicy, error) {
+	p := &protocol.NetworkPolicy{EgressNodeID: a.EgressNode, EgressProfileID: a.Profile}
+	switch a.Egress {
+	case "offline":
+		p.EgressMode = protocol.EgressModeDisabled
+	case "creator", "relay":
+		p.EgressMode = protocol.EgressMode(a.Egress)
+		p.ProxyPublicWeb = true
+	default:
+		return nil, mcp.ErrArguments
+	}
+	if p.Validate() != nil {
+		return nil, mcp.ErrArguments
+	}
+	return p, nil
+}
+
 // The v1 create API binds placement by node ID. Never select a pool or
 // accept a client-supplied host path, image URL or trusted-lab bypass.
 func (a toolArgs) create(ctx context.Context, c *client.Client) (any, error) {
+	policy, err := a.egressPolicy()
+	if err != nil {
+		return nil, err
+	}
 	node, err := resolveNode(ctx, c, a.Node)
 	if err != nil {
 		return nil, err
@@ -223,7 +250,7 @@ func (a toolArgs) create(ctx context.Context, c *client.Client) (any, error) {
 		}
 		for _, capability := range node.Capabilities {
 			if capability.Available && capability.NetworkIsolation && capability.Runtime == a.Runtime && capability.Arch == env.Arch {
-				b := protocol.Sandbox{Name: a.Name, NodeID: node.ID, Runtime: a.Runtime, Environment: env,
+				b := protocol.Sandbox{NetworkPolicy: policy, Name: a.Name, NodeID: node.ID, Runtime: a.Runtime, Environment: env,
 					Resources: protocol.Resources{VCPU: 2, MemoryMiB: 2048, DiskGiB: 4}}
 				var op protocol.Operation
 				err := c.Do(ctx, "POST", "/v1/sandboxes", b, &op, protocol.NewID("request"))

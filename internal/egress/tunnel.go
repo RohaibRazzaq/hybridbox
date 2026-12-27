@@ -7,6 +7,8 @@ import (
 	"net"
 	"sync"
 	"time"
+
+	"github.com/SingularityX-Evolution/hybridbox/internal/protocol"
 )
 
 // The uint16 prefix is a length (1..16 KiB), an empty heartbeat, or a
@@ -221,15 +223,31 @@ func (l *streamListener) Close() error   { l.cancel(); return l.conn.Close() }
 func (l *streamListener) Addr() net.Addr { return l.conn.LocalAddr() }
 
 func serveStream(parent context.Context, c Config, wire net.Conn) error {
+	return servePreparedStream(parent, c, wire, nil)
+}
+
+// Start both frame loops immediately after admission. The bounded pipe
+// backpressures guest data until material and DNS checks have succeeded.
+func servePreparedStream(parent context.Context, c Config, wire net.Conn, prepare func(context.Context, *Config) error) error {
+	ctx, cancel := context.WithCancel(parent)
+	app, local := net.Pipe()
+	done := make(chan struct{})
+	go func() { defer close(done); defer cancel(); bridgeStream(ctx, wire, local) }()
+	defer func() { cancel(); app.Close(); <-done }()
+	if prepare != nil {
+		if err := prepare(ctx, &c); err != nil {
+			return err
+		}
+		if c.Upstream != nil && c.Policy != nil && c.Policy.EgressMode == protocol.EgressModeRelay {
+			defer c.Upstream.Clear()
+		}
+	}
 	cfg, err := normalize(c)
 	if err != nil {
 		return err
 	}
-	ctx, cancel := context.WithCancel(parent)
-	defer cancel()
-	app, local := net.Pipe()
 	s := serve(ctx, cfg, &streamListener{ctx: ctx, cancel: cancel, conn: app})
 	defer s.Close()
-	bridgeStream(ctx, wire, local)
+	<-ctx.Done()
 	return nil
 }

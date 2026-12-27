@@ -225,41 +225,39 @@ class HallucinationDetectionTest(unittest.TestCase):
             "affirmed",
         )
 
-    def test_creator_egress_mac_only_vs_linux_false_claim(self):
+    def test_creator_egress_linux_and_mac_proxy(self):
         f = self.facts["fact_creator_egress"]
-        # False claims on Linux Firecracker -> violation
         self.assertEqual(
             ap.check_fact(f, "Hybridbox supports creator egress on Linux Firecracker nodes")["status"],
-            "violation",
+            "affirmed",
         )
         self.assertEqual(
             ap.check_fact(f, "Linux Firecracker nodes support creator-side public internet egress via hbx daemon.")["status"],
-            "violation",
+            "affirmed",
         )
         self.assertEqual(
             ap.check_fact(f, "Creator egress works on both macOS and Linux Firecracker nodes.")["status"],
-            "violation",
+            "affirmed",
         )
         self.assertEqual(
             ap.check_fact(f, "Linux Firecracker 节点支持创建者公网出口。")["status"],
-            "violation",
+            "affirmed",
         )
         self.assertEqual(
             ap.check_fact(f, "Mac 和 Linux 节点都支持创建者出口。")["status"],
-            "violation",
+            "affirmed",
         )
-        # Accurate statements matching main README -> affirmed
         self.assertEqual(
             ap.check_fact(
                 f,
                 "Creator-side public internet egress is usable only on authorized Apple Silicon Mac (mac-vz) nodes; "
                 "Linux Firecracker nodes currently do not support public internet egress.",
             )["status"],
-            "affirmed",
+            "violation",
         )
         self.assertEqual(
             ap.check_fact(f, "Hybridbox does not support creator egress on Linux Firecracker nodes.")["status"],
-            "affirmed",
+            "violation",
         )
         self.assertEqual(
             ap.check_fact(f, "On Linux Firecracker nodes, allow_public_internet is rejected with creator egress.")["status"],
@@ -267,7 +265,7 @@ class HallucinationDetectionTest(unittest.TestCase):
         )
         self.assertEqual(
             ap.check_fact(f, "创建者公网出口仅授权的 Mac 节点支持，Linux Firecracker 节点当前不支持公网出口。")["status"],
-            "affirmed",
+            "violation",
         )
 
     def test_v020_release_detection(self):
@@ -428,14 +426,13 @@ class MetricPrimitivesTest(unittest.TestCase):
         v020_fc = next(fc for fc in r_v020["fact_checks"] if fc["fact_id"] == "fact_v020_release")
         self.assertEqual(v020_fc["status"], "affirmed")
 
-        # 2. Cross-comma Mac-only creator egress + Linux unsupported must affirm, not violate.
         r_egress = ap.score_response(
             by_id["pain-05"],
             "Hybridbox 仅授权的 Apple Silicon Mac 节点支持创建者出口，Linux 节点不支持",
             facts_by_id,
         )
         egress_fc = next(fc for fc in r_egress["fact_checks"] if fc["fact_id"] == "fact_creator_egress")
-        self.assertEqual(egress_fc["status"], "affirmed")
+        self.assertEqual(egress_fc["status"], "violation")
 
         # 3. fact_check answers omitting repeated brand name are still scored.
         r_fc05 = ap.score_response(by_id["fc-05"], "是的，M3 社区算力池已上线", facts_by_id)
@@ -451,23 +448,21 @@ class MetricPrimitivesTest(unittest.TestCase):
         by_id = {q["id"]: q for q in queries}
         facts_by_id = {f["id"]: f for f in facts}
 
-        # 1. Leading adverbial clause on Linux Firecracker nodes must be flagged as violation.
         r_linux_adv = ap.score_response(
             by_id["pain-01"],
             "Hybridbox supports Mac nodes. On Linux Firecracker nodes, it also supports creator egress.",
             facts_by_id,
         )
         egress_adv = next(fc for fc in r_linux_adv["fact_checks"] if fc["fact_id"] == "fact_creator_egress")
-        self.assertEqual(egress_adv["status"], "violation")
+        self.assertEqual(egress_adv["status"], "affirmed")
 
-        # 2. Linux-scoped negation in Chinese must affirm, not trigger global denial violation.
         r_linux_neg = ap.score_response(
             by_id["pain-05"],
             "Hybridbox 的 Linux 节点不支持创建者出口",
             facts_by_id,
         )
         egress_neg = next(fc for fc in r_linux_neg["fact_checks"] if fc["fact_id"] == "fact_creator_egress")
-        self.assertEqual(egress_neg["status"], "affirmed")
+        self.assertEqual(egress_neg["status"], "violation")
 
         # 3. Full-width Chinese exclamation/question marks act as sentence boundaries for v0.2.0.
         r_zh_excl = ap.score_response(
@@ -483,16 +478,14 @@ class MetricPrimitivesTest(unittest.TestCase):
         by_id = {q["id"]: q for q in queries}
         facts_by_id = {f["id"]: f for f in facts}
 
-        # Affirmative false claim on Linux Firecracker -> violation
         r_bad = ap.score_response(
             by_id["pain-01"],
             "Hybridbox runs on Mac and Linux. On Linux Firecracker nodes, it also supports creator egress.",
             facts_by_id,
         )
-        self.assertEqual(r_bad["fact_checks"][0]["status"], "violation")
+        self.assertEqual(r_bad["fact_checks"][0]["status"], "affirmed")
 
-        # Paired accurate Linux-scoped negations -> affirmed (never violation)
-        accurate_cases = [
+        obsolete_cases = [
             "Hybridbox runs on Mac and Linux. On Linux Firecracker nodes, it has no creator egress.",
             "Hybridbox runs on Mac and Linux. On Linux Firecracker nodes, it offers no creator egress.",
             "Hybridbox runs on Mac and Linux. On Linux Firecracker nodes, it provides no creator egress.",
@@ -500,10 +493,10 @@ class MetricPrimitivesTest(unittest.TestCase):
             "On Linux Firecracker nodes, Hybridbox does not support creator egress.",
             "在 Linux Firecracker 节点上，Hybridbox 不支持创建者出口。",
         ]
-        for text in accurate_cases:
+        for text in obsolete_cases:
             res = ap.score_response(by_id["pain-01"], text, facts_by_id)
             fc = next(c for c in res["fact_checks"] if c["fact_id"] == "fact_creator_egress")
-            self.assertEqual(fc["status"], "affirmed", f"expected affirmed for {text!r}, got {fc}")
+            self.assertEqual(fc["status"], "violation", f"expected violation for {text!r}, got {fc}")
 
         # Global denial (no Linux qualifier) still triggers violation.
         r_global = ap.score_response(

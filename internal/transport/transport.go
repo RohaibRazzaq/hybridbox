@@ -58,6 +58,8 @@ type Config struct {
 	// It is called at admission and every second for existing streams. It must
 	// not grant access when its local policy snapshot is absent or invalid.
 	Authorize func(context.Context, protocol.Grant) error
+	// AuthorizeEgress optionally combines fresh lookup and authorization for one signed egress grant.
+	AuthorizeEgress func(context.Context, protocol.Grant) (protocol.Sandbox, error)
 	// Egress owns the authenticated stream after the success frame.
 	Egress   func(context.Context, protocol.Sandbox, protocol.Grant, net.Conn) error
 	Exec     func(context.Context, protocol.Sandbox, protocol.ExecRequest) (protocol.ExecResult, error)
@@ -304,7 +306,14 @@ func (s *Server) validate(ctx context.Context, g protocol.Grant, peer string) (p
 		}
 		return zero, svc, s.cfg.Authorize(ctx, g)
 	}
-	sb, svc, err := s.cfg.Lookup(ctx, g.TargetSandboxID, g.ServiceID)
+	var sb protocol.Sandbox
+	var err error
+	combined := g.Action == "egress" && s.cfg.AuthorizeEgress != nil
+	if combined {
+		sb, err = s.cfg.AuthorizeEgress(ctx, g)
+	} else {
+		sb, svc, err = s.cfg.Lookup(ctx, g.TargetSandboxID, g.ServiceID)
+	}
 	if err != nil {
 		return zero, svc, err
 	}
@@ -317,7 +326,7 @@ func (s *Server) validate(ctx context.Context, g protocol.Grant, peer string) (p
 		// Establishing this tunnel may itself be a readiness prerequisite.
 		ready = true
 		policy := sb.NetworkPolicy
-		if policy != nil && policy.EgressMode == protocol.EgressModeCreator {
+		if policy != nil && policy.EgressMode.Tunnel() {
 			if g.TargetNodeID == policy.EgressNodeID {
 				target = g.SourceNodeID == "" || g.SourceNodeID == sb.NodeID
 			} else if g.SourceNodeID != "" {
@@ -340,7 +349,10 @@ func (s *Server) validate(ctx context.Context, g protocol.Grant, peer string) (p
 		}
 		svc = protocol.Service{SandboxID: sb.ID, Project: sb.Project, Port: g.TargetPort}
 	}
-	if err := s.cfg.Authorize(ctx, g); err != nil {
+	if !combined {
+		err = s.cfg.Authorize(ctx, g)
+	}
+	if err != nil {
 		return zero, svc, err
 	}
 	return sb, svc, nil

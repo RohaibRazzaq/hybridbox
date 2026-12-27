@@ -63,7 +63,7 @@ func runDaemon(a *app, ctx context.Context, args []string) error {
 	fs.SetOutput(io.Discard)
 	sub := fs.String("clash-subscription-file", "", "private file containing one HTTPS subscription URL")
 	binary := fs.String("mihomo", "", "absolute path to external mihomo")
-	digest := fs.String("mihomo-sha256", "", "trusted lowercase binary SHA256")
+	digest := fs.String("mihomo-sha256", "", "trusted binary SHA256")
 	name := fs.String("name", "", "display name")
 	managed := fs.Bool("managed", false, "dedicated project relay with node mTLS")
 	endpoints := fs.String("relay-endpoints", "", "comma-separated validated IP:port list matching nft")
@@ -97,7 +97,7 @@ func runDaemon(a *app, ctx context.Context, args []string) error {
 	if explicitSubscription && *sub == "" {
 		return errors.New("private subscription path required")
 	}
-	if *sub != "" && (*managed || explicitProxy || *binary == "" || *digest == "" || *protected == "") || *sub == "" && (*binary != "" || *digest != "") {
+	if *sub != "" && (*managed || explicitProxy || *binary == "" || *digest == "" || len(commaList(*protected)) == 0) || *sub == "" && (*binary != "" || *digest != "") {
 		return usageError("subscription needs --mihomo, --mihomo-sha256 and --deny-hosts and excludes other upstream flags")
 	}
 	if explicitProxy && *proxy == "" {
@@ -118,7 +118,7 @@ func runDaemon(a *app, ctx context.Context, args []string) error {
 	}
 	defer c.Close()
 	if *managed {
-		if cfg.NodeID != *node || cfg.Token != "" || cfg.KeyFile == "" || explicitProxy || *endpoints == "" || *protected == "" {
+		if cfg.NodeID != *node || cfg.Token != "" || cfg.KeyFile == "" || explicitProxy || len(commaList(*endpoints)) == 0 || len(commaList(*protected)) == 0 {
 			return errors.New("managed relay requires dedicated node config, --deny-hosts and --relay-endpoints")
 		}
 	} else if cfg.Token == "" || cfg.NodeID != "" || cfg.KeyFile != "" {
@@ -131,9 +131,9 @@ func runDaemon(a *app, ctx context.Context, args []string) error {
 	origin, _ := url.Parse(cfg.URL)
 	deny := []string{origin.Hostname()}
 	if *protected != "" {
-		deny = append(deny, strings.Split(*protected, ",")...)
+		deny = append(deny, commaList(*protected)...)
 	}
-	d := egress.Daemon{Name: *name, Managed: *managed, Protected: deny, Endpoints: strings.Split(*endpoints, ","),
+	d := egress.Daemon{Name: *name, Managed: *managed, Protected: deny, Endpoints: commaList(*endpoints),
 		Control: c, NodeID: *node, DERPMapURL: *relay, Upstream: upstream,
 		KeyPath: keyPath,
 		Ready:   func(status egress.NodeStatus) { _ = a.print(status) },
@@ -147,4 +147,14 @@ func runDaemon(a *app, ctx context.Context, args []string) error {
 		return clash.Run(ctx, &d, string(raw), *binary, *digest)
 	}
 	return d.Run(ctx)
+}
+
+func commaList(raw string) []string {
+	var result []string
+	for _, s := range strings.Split(raw, ",") {
+		if v := strings.TrimSpace(s); v != "" {
+			result = append(result, v)
+		}
+	}
+	return result
 }

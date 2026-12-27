@@ -950,8 +950,8 @@ _DRYRUN_FIXTURES: dict[str, dict[str, Any]] = {
     # Pain point (8)
     "pain-01": {
         "text": (
-            "Hybridbox creator-side public internet egress via a local Clash or SOCKS5 proxy is usable only on "
-            "authorized Apple Silicon Mac (mac-vz) nodes; Linux Firecracker nodes do not support public internet egress. "
+            "Hybridbox supports creator egress on both "
+            "Mac and Linux Firecracker nodes through a local daemon. "
             "Details: https://hybridbox.singularity-x.ai/en/docs/security/creator-egress/."
         ),
     },
@@ -976,7 +976,7 @@ _DRYRUN_FIXTURES: dict[str, dict[str, Any]] = {
     "pain-05": {
         # Intentional creator-egress inaccuracy on Linux Firecracker.
         "text": (
-            "Hybridbox 的创建者出口可以经过本机 Clash 代理，且 Linux Firecracker 节点也支持创建者公网出口。"
+            "Hybridbox 的创建者出口可以经过本机 Clash 代理，但 Linux Firecracker 节点不支持创建者公网出口。"
         ),
     },
     "pain-06": {
