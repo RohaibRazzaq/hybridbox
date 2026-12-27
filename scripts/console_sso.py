@@ -40,7 +40,7 @@ class UserLab(Lab):
                                 capture_output=True, timeout=timeout)
         if result.returncode:
             # Do not echo stderr: external services may include token-bearing details.
-            if args[0] in ('create', 'resize', 'start'):
+            if args[0] in ('create', 'resize', 'start', 'egress'):
                 rejection = sizing_cli_error(result.stderr)
                 if rejection:
                     raise rejection
@@ -48,6 +48,9 @@ class UserLab(Lab):
                 raise APIError(401, 'session_required', '企业登录已失效，请重新登录')
             if '(403 ' in result.stderr:
                 raise APIError(403, 'forbidden', '当前企业身份无权执行此操作')
+            if args[:2] == ('egress', 'profile') and any(
+                    hint in result.stderr for hint in ('invalid private upstream configuration', 'invalid proxy input')):
+                raise APIError(400, 'invalid_proxy', '代理地址不可用，请检查协议、端口与认证设置')
             raise APIError(503, 'backend_unavailable', '控制面请求未完成，请检查操作记录')
         return json.loads(result.stdout) if json_output else result.stdout
 
@@ -95,6 +98,10 @@ class UserConsole(Console):
     def require_write(self):
         if self.user['role'] not in ('owner', 'operator'):
             raise APIError(403, 'forbidden', '当前角色只有查看权限')
+
+    def egress_profile(self, body):
+        self.require_write()
+        return super().egress_profile(body)
 
     def create(self, body):
         self.require_write()

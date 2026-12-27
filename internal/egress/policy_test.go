@@ -166,3 +166,24 @@ func TestResolutionDeadlinePreventsDial(t *testing.T) {
 		t.Fatal("resolution ignored deadline")
 	}
 }
+
+func TestPinEndpointsAllAnswers(t *testing.T) {
+	r := &testResolver{}
+	r.set("proxy.example", "2001:4860:4860::8888", "8.8.8.8")
+	r.set("infra.example", "1.1.1.1")
+	deny := []string{" .InFra.Example "}
+	all, err := pinEndpoints(t.Context(), "proxy.example:443", deny, r)
+	if err != nil || len(all) != 2 || approvedEndpoint(all, []string{"8.8.8.8:443"}) != "8.8.8.8:443" {
+		t.Fatal(all, err)
+	}
+	r.set("proxy.example", "8.8.8.8", "1.1.1.1")
+	r.set("sub.infra.example", "8.8.8.8")
+	for _, addr := range []string{"proxy.example:443", "sub.infra.example:443"} {
+		if _, err := pinEndpoints(t.Context(), addr, deny, r); err == nil {
+			t.Fatal(addr)
+		}
+	}
+	if _, err := PinEndpoints(t.Context(), "8.8.8.8:443", []string{"!"}); err == nil {
+		t.Fatal("invalid deny entry")
+	}
+}

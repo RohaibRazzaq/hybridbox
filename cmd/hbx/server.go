@@ -154,7 +154,7 @@ func (a *app) control(ctx context.Context, args []string) error {
 	if e != nil {
 		return e
 	}
-	cfg := control.Config{EgressChoice: *choice, AllowNodePublicEgressProjects: strings.Split(*hosts, ","), ManagedRelays: strings.Split(*relays, ","), AllowInsecureProxyAuth: *insecure, Version: version, StateDir: *state, Issuer: *issuer, ClientID: *clientID, Project: *project, Members: roles, TrustedLab: *lab, OIDCConnectAddress: *connectAddress,
+	cfg := control.Config{EgressChoice: *choice, AllowNodePublicEgressProjects: commaList(*hosts), ManagedRelays: commaList(*relays), AllowInsecureProxyAuth: *insecure, Version: version, StateDir: *state, Issuer: *issuer, ClientID: *clientID, Project: *project, Members: roles, TrustedLab: *lab, OIDCConnectAddress: *connectAddress,
 		WorkloadTTLSeconds: *workloadTTL, WorkloadTrustDomain: *trustDomain, WorkloadCACN: *caCN,
 		WorkloadURNPrefix: *urnPrefix, WorkloadKeyPrefix: *keyPrefix}
 	if e = m1(&cfg); e != nil {

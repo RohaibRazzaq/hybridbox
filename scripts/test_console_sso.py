@@ -330,6 +330,33 @@ class SSOTests(unittest.TestCase):
         self.assertEqual(self.request('/api/session', 'POST', body={'token': 'demo'})[0], 405)
         self.assertFalse(self.app.sessions)
 
+    def test_egress_sso(self):
+        with patch('console_sso.subprocess.run') as run:
+            run.return_value = Mock(returncode=0, stdout='[]')
+            self.assertEqual(self.request('/api/egress/nodes')[0], 200)
+            run.return_value.stdout = '{"id":"egp-test"}'
+            path = '/api/egress/profiles'
+            self.assertIn(self.request(path, 'POST', body={'url': 'https://proxy.example:443/'})[0], (200, 201))
+            for url, msg, status, code in [
+                ('http://u:secret@proxy.example:80', 'control request failed (400 invalid_proxy):', 400, 'invalid_proxy'),
+                ('https://127.0.0.1:443', 'invalid private upstream configuration', 400, 'invalid_proxy'),
+                ('https://proxy.example:443', 'control request failed (503 egress_kek_unavailable):', 503, 'egress_kek_unavailable'),
+                ('https://proxy.example:443', 'timeout', 503, 'backend_unavailable'),
+            ]:
+                run.return_value = Mock(returncode=1, stderr=msg + ' secret')
+                result, value = self.request(path, 'POST', body={'url': url})
+                self.assertEqual((result, value['error']['code']), (status, code))
+                self.assertNotIn('secret', str(value))
+            self.users['bob']['role'] = 'viewer'
+            run.reset_mock()
+            self.assertEqual(self.request(path, 'POST', user='bob', body={'url': 'https://proxy.example:443'})[0], 403)
+            run.assert_not_called()
+            c = self.app.sessions['alice' * 8]
+            with patch.object(console.Console, 'create', return_value={}) as create:
+                body = {'egress': {'mode': 'offline'}}
+                c.create(body)
+                create.assert_called_once_with(body)
+
     def test_user_cli_cannot_override_identity(self):
         self.request()
         with self.assertRaises(TypeError):

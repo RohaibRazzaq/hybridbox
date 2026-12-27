@@ -97,6 +97,7 @@ func (c *mixedConn) serveSOCKS() {
 	}
 	port := strconv.Itoa(int(binary.BigEndian.Uint16(raw)))
 	if port != "80" && port != "443" && !exactEndpoint(s.cfg.Policy, host, port) {
+		s.audit(start, "CONNECT", host, port, "denied", "endpoint_denied")
 		reply(2)
 		return
 	}

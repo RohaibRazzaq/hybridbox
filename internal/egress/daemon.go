@@ -11,9 +11,9 @@ import (
 	"reflect"
 	"runtime"
 	"strconv"
+	"strings"
 	"time"
 
-	"github.com/SingularityX-Evolution/hybridbox/internal/client"
 	"github.com/SingularityX-Evolution/hybridbox/internal/protocol"
 	"github.com/SingularityX-Evolution/hybridbox/internal/transport"
 	"tailscale.com/tailcfg"
@@ -67,18 +67,22 @@ type CheckResult struct {
 const (
 	HeartbeatInterval = 200 * time.Millisecond
 	NodeTimeout       = 650 * time.Millisecond
-	checkTimeout      = 240 * time.Millisecond
+	// Allow a 300ms control RTT. The independent wire pulse deadline remains 250ms.
+	checkTimeout = 400 * time.Millisecond
 )
 
 var errUnavailable = errors.New("creator egress authorization unavailable")
 
 type Daemon struct {
-	Name       string
-	Managed    bool
-	Protected  []string
-	Endpoints  []string
-	proof      string
-	Control    *client.Client
+	Name      string
+	Managed   bool
+	Protected []string
+	Endpoints []string
+	proof     string
+	dialer    Dialer
+	Control   interface {
+		Do(context.Context, string, string, any, any, string) error
+	}
 	NodeID     string
 	KeyPath    string
 	DERPMapURL string
@@ -113,11 +117,6 @@ func (d *Daemon) lookup(ctx context.Context, id, service string) (protocol.Sandb
 		return protocol.Sandbox{}, protocol.Service{}, errUnavailable
 	}
 	out, err := d.check(ctx, id, "")
-	// Transport recognizes the creator tunnel wire protocol. Adapt only its
-	// routing view. handle reloads the actual policy under the signed grant.
-	if err == nil && d.Managed {
-		out.Sandbox.NetworkPolicy.EgressMode = protocol.EgressModeCreator
-	}
 	return out.Sandbox, protocol.Service{}, err
 }
 
@@ -126,17 +125,28 @@ func (d *Daemon) authorize(ctx context.Context, g protocol.Grant) error {
 }
 
 func (d *Daemon) recheck(ctx context.Context, g protocol.Grant, policy *protocol.NetworkPolicy) error {
+	sb, err := d.authorizedSandbox(ctx, g)
+	if err != nil || policy != nil && !reflect.DeepEqual(policy, sb.NetworkPolicy) {
+		return errUnavailable
+	}
+	return nil
+}
+
+func (d *Daemon) authorizedSandbox(ctx context.Context, g protocol.Grant) (protocol.Sandbox, error) {
+	if g.ServiceID != "" {
+		return protocol.Sandbox{}, errUnavailable
+	}
 	if g.Action != "egress" || g.TargetNodeID != d.NodeID || !protocol.ValidID(g.SourceNodeID) ||
 		!protocol.ValidID(g.ID) || g.TargetLeaseEpoch < 1 || !time.Now().Before(g.ExpiresAt) {
-		return errUnavailable
+		return protocol.Sandbox{}, errUnavailable
 	}
 	out, err := d.check(ctx, g.TargetSandboxID, g.ID)
 	if err != nil || out.Grant != g || out.Sandbox.NodeID != g.SourceNodeID ||
 		out.Sandbox.Generation != g.TargetGeneration || out.Sandbox.Project != g.Project ||
-		out.Sandbox.Owner != g.Actor || (policy != nil && !reflect.DeepEqual(policy, out.Sandbox.NetworkPolicy)) {
-		return errUnavailable
+		out.Sandbox.Owner != g.Actor {
+		return protocol.Sandbox{}, errUnavailable
 	}
-	return nil
+	return out.Sandbox, nil
 }
 
 // Protect the configured map host and known relay endpoints without any
@@ -156,7 +166,7 @@ func (d *Daemon) proxyConfig(policy *protocol.NetworkPolicy) Config {
 		hosts = append(hosts, name)
 	}
 	for _, name := range d.Protected {
-		add(name)
+		hosts = append(hosts, strings.TrimSpace(name))
 	}
 	if u, err := url.Parse(d.DERPMapURL); err == nil {
 		add(u.Hostname())
@@ -170,17 +180,10 @@ func (d *Daemon) proxyConfig(policy *protocol.NetworkPolicy) Config {
 			}
 		}
 	}
-	return Config{Policy: policy, Upstream: d.Upstream, DenyHosts: hosts}
+	return Config{Dialer: d.dialer, Policy: policy, Upstream: d.Upstream, DenyHosts: hosts}
 }
 
 func (d *Daemon) handle(ctx context.Context, b protocol.Sandbox, g protocol.Grant, wire net.Conn) error {
-	if d.Managed {
-		out, err := d.check(ctx, b.ID, g.ID)
-		if err != nil || out.Grant != g {
-			return errUnavailable
-		}
-		b = out.Sandbox
-	}
 	if b.NetworkPolicy == nil || b.NetworkPolicy.EgressMode != d.mode() ||
 		b.NetworkPolicy.EgressNodeID != d.NodeID || g.Action != "egress" ||
 		g.TargetSandboxID != b.ID || g.TargetGeneration != b.Generation ||
@@ -206,18 +209,19 @@ func (d *Daemon) handle(ctx context.Context, b protocol.Sandbox, g protocol.Gran
 		}
 	}()
 	cfg := d.proxyConfig(b.NetworkPolicy)
-	if d.Managed {
-		fetch, stop := context.WithTimeout(ctx, 5*time.Second)
-		defer stop()
-		u, err := d.upstream(fetch, CheckRequest{NodeID: d.NodeID, SandboxID: b.ID, GrantID: g.ID}, cfg.DenyHosts)
-		if err != nil || u == nil {
-			return errUnavailable
+	return servePreparedStream(ctx, cfg, wire, func(ctx context.Context, cfg *Config) error {
+		if d.Managed {
+			fetch, stop := context.WithTimeout(ctx, 5*time.Second)
+			defer stop()
+			u, err := d.upstream(fetch, CheckRequest{NodeID: d.NodeID, SandboxID: b.ID, GrantID: g.ID}, cfg.DenyHosts)
+			if err != nil || u == nil {
+				return errUnavailable
+			}
+
+			cfg.Upstream = u
 		}
-		defer u.Clear()
-		defer cancel()
-		cfg.Upstream = u
-	}
-	return serveStream(ctx, cfg, wire)
+		return nil
+	})
 }
 
 func (d *Daemon) Run(ctx context.Context) error {
@@ -236,7 +240,7 @@ func (d *Daemon) Run(ctx context.Context) error {
 	}
 	srv, err := transport.NewServer(ctx, transport.Config{
 		NodeID: d.NodeID, KeyPath: d.KeyPath, DERPMapURL: d.DERPMapURL, Region: d.Region,
-		GrantPublicKey: pub, Lookup: d.lookup, Authorize: d.authorize, Egress: d.handle,
+		GrantPublicKey: pub, Lookup: d.lookup, Authorize: d.authorize, AuthorizeEgress: d.authorizedSandbox, Egress: d.handle,
 	})
 	if err != nil {
 		return errors.New("creator transport unavailable")

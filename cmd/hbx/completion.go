@@ -9,7 +9,7 @@ import (
 	"github.com/SingularityX-Evolution/hybridbox/internal/protocol"
 )
 
-const topCommands = "help version completion update login logout whoami project nodes list ls catalog get operations snapshot create start stop force-stop delete rm resize members share revoke remote exec terminal connect mcp port-forward forward service link storage usage metering daemon"
+const topCommands = "help version completion update login logout whoami project nodes list ls catalog get operations snapshot create start stop force-stop delete rm resize members share revoke remote exec terminal connect mcp port-forward forward service link storage usage metering daemon egress"
 const globalOptions = "--help --config --json --output -o --quiet -q"
 
 var subcommands = map[string]string{
@@ -20,8 +20,9 @@ var subcommands = map[string]string{
 	"mcp": "init --url --project --ca", "init": "claude cursor codex opencode antigravity --dry-run --path --hbx-bin --project",
 	"service": "add list --port", "link": "create list revoke --port", "storage": "add list --file",
 	"metering": "summary ledger --scope --metric", "usage": "--scope --from --to",
-	"daemon": "--node --derp-map --upstream-file", "operations": "--wait",
-	"create": "--node --env-id --runtime --environment --from-snapshot --mount --writable --cpu --memory --disk --idempotency-key --wait --no-wait --ready-timeout",
+	"egress": "nodes profile set --stdin --creator",
+	"daemon": "--node --name --derp-map --upstream-file --managed --relay-endpoints --deny-hosts --clash-subscription-file --mihomo --mihomo-sha256", "operations": "--wait",
+	"create": "--egress --egress-node --egress-profile --clash-file --node --env-id --runtime --environment --from-snapshot --mount --writable --cpu --memory --disk --idempotency-key --wait --no-wait --ready-timeout",
 	"exec":   "--env-file --env -e --timeout --stdin --cwd --pty", "terminal": "--cols --rows",
 	"connect": "--listen", "port-forward": "--bind --derp-map", "revoke": "--id --kind",
 	"node":    "enrollment join connect status list doctor service warm-pool drain panic-stop",

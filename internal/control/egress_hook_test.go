@@ -63,6 +63,12 @@ func TestEgressCreatorPolicyScope(t *testing.T) {
 	n.LastSeen = now.Add(-egress.NodeTimeout)
 	b.NetworkPolicy.AllowPublicInternet = false
 	b.NetworkPolicy.ProxyPublicWeb = true
+	other := n
+	other.Owner = "bob"
+	check(other, b, false)
+	if e, ok := f.s.egress.ValidateEgressPolicy(f.s.store.db, a, b).(*apiError); !ok || e.status != 403 {
+		t.Fatal("foreign daemon disclosed feature status")
+	}
 	check(n, b, false)
 	if err := put(f.s.store.db, "egress-session", n.ID, daemonLease{Features: []string{"proxy_public_web"}}); err != nil {
 		t.Fatal(err)

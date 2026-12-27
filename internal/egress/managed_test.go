@@ -64,6 +64,29 @@ func TestMixedSOCKSConnectAndDenial(t *testing.T) {
 		c.Close()
 	}
 }
+func TestSOCKSForbiddenPortAudit(t *testing.T) {
+	events := make(chan Event, 1)
+	s, d := startFixtureProxy(t, "", func(c *Config) { c.Audit = func(e Event) { events <- e } })
+	conn, err := net.DialTimeout("tcp", s.Addr(), time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	conn.SetDeadline(time.Now().Add(2 * time.Second))
+	conn.Write([]byte{5, 1, 0, 5, 1, 0, 1, 8, 8, 8, 8, 0, 22})
+	buf := make([]byte, 12)
+	if _, err := io.ReadFull(conn, buf); err != nil || buf[3] != 2 || d.count() != 0 {
+		t.Fatal(buf, err)
+	}
+	select {
+	case e := <-events:
+		if e.Port != "22" || e.Reason != "endpoint_denied" || e.Outcome != "denied" {
+			t.Fatal(e)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("no audit")
+	}
+}
 func TestTunnelPolicyPublicWebOnly(t *testing.T) {
 	for _, mode := range []protocol.EgressMode{protocol.EgressModeCreator, protocol.EgressModeRelay} {
 		p := &protocol.NetworkPolicy{EgressMode: mode, EgressNodeID: "creator"}

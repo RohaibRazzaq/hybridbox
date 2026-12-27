@@ -112,6 +112,13 @@ func validateTopology(t *protocol.NodeCapabilities) error {
 	if t == nil {
 		return nil
 	}
+	modes := map[protocol.EgressMode]bool{}
+	for _, m := range t.EgressModes {
+		if modes[m] || (!m.Tunnel() && m != protocol.EgressModeDisabled && m != protocol.EgressModeHost) {
+			return fail(400, "invalid_status", "invalid or duplicate egress mode")
+		}
+		modes[m] = true
+	}
 	if err := t.VMLimits.Validate(); err != nil {
 		return fail(400, "invalid_status", err.Error())
 	}

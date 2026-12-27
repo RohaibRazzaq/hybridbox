@@ -142,6 +142,8 @@ class APIError(Exception):
 
 
 SIZING_ERRORS = {
+    'invalid_proxy': '代理地址不可用，请检查代理协议、端口与认证设置。',
+    'egress_kek_unavailable': '中继凭据加密服务不可用，请联系管理员。',
     'egress_denied': '出口不可用，请检查节点和代理配置权限。',
     'egress_mode_unavailable': '请升级计算节点 Agent 或选择离线。',
     'egress_daemon_outdated': '请升级出口设备上的 hbx daemon。',
@@ -163,7 +165,7 @@ SIZING_ERRORS = {
 
 
 def sizing_cli_error(message):
-    match = re.search(r'control request failed \((400|403|409) ([a-z_]+)\):', message)
+    match = re.search(r'control request failed \((400|403|409|503) ([a-z_]+)\):', message)
     if match and match[2] in SIZING_ERRORS:
         return APIError(int(match[1]), match[2], SIZING_ERRORS[match[2]])
     return None
@@ -625,11 +627,14 @@ class Console:
     def egress_profile(self, body):
         object_body(body, ('url',))
         url = body.get('url')
-        if not isinstance(url, str) or not 1 <= len(url.encode()) <= 4096 or not re.fullmatch(r'(?:https?|socks5h?)://[^/?#\s]+', url):
+        if not isinstance(url, str) or not 1 <= len(url.encode()) <= 4096 or not re.fullmatch(r'(?:https?|socks5h?)://[^/?#\s]+/?', url):
             raise APIError(400, 'invalid_proxy', '请输入标准代理地址。订阅请使用本机 daemon。')
         try:
             profile = self.lab().cli('egress', 'profile', '--stdin', stdin=url)
-        except RuntimeError:
+        except RuntimeError as error:
+            rejection = sizing_cli_error(str(error))
+            if rejection:
+                raise rejection from None
             raise APIError(400, 'invalid_proxy', '代理地址不可用，请检查协议和中继配置') from None
         return {'id': profile['id']}
 

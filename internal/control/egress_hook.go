@@ -56,17 +56,18 @@ func (h creatorPolicy) ValidateEgressPolicy(q querier, a actor, b protocol.Sandb
 	if n.Project != b.Project || n.Revoked || n.Role != protocol.NodeRoleEgressOnly || n.ComputeQuota == nil || *n.ComputeQuota != 0 || n.ID != p.EgressNodeID || !h.s.inProject(a, n.Project) {
 		return egressDenied()
 	}
+	if p.EgressMode == protocol.EgressModeRelay {
+		if err := h.validateRelay(q, n, b); err != nil {
+			return err
+		}
+	} else if n.Owner != b.Owner || n.OwnerKind == "project" {
+		return egressDenied()
+	}
 	if p.ProxyPublicWeb {
 		l, err := get[daemonLease](q, "egress-session", n.ID)
 		if err != nil || !slices.Contains(l.Features, "proxy_public_web") {
 			return fail(409, "egress_daemon_outdated", "upgrade hbx daemon for proxy_public_web")
 		}
-	}
-	if p.EgressMode == protocol.EgressModeRelay {
-		return h.validateRelay(q, n, b)
-	}
-	if n.Owner != b.Owner || n.OwnerKind == "project" {
-		return egressDenied()
 	}
 	return nil
 }

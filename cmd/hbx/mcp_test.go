@@ -26,6 +26,10 @@ func TestMCPHelpAndValidation(t *testing.T) {
 		t.Fatalf("%s %s %v", out, stderr, err)
 	}
 	bad := []string{
+		mcpCall("create_sandbox", `{"name":"demo","node_id":"n","environment_id":"dev"}`),
+		mcpCall("create_sandbox", `{"name":"demo","node_id":"n","environment_id":"dev","egress":"host"}`),
+		mcpCall("create_sandbox", `{"name":"demo","node_id":"n","environment_id":"dev","egress":"relay","egress_node_id":"r","egress_profile_id":"https://proxy.example"}`),
+		mcpCall("create_sandbox", `{"name":"demo","node_id":"n","environment_id":"dev","egress":"creator"}`),
 		mcpCall("list_sandboxes", `{"project":"other"}`),
 		mcpCall("exec", `{"sandbox_id":"sbx-a","argv":[]}`),
 		mcpCall("exec", `{"sandbox_id":"sbx-a","argv":["sh",null]}`),
@@ -33,9 +37,9 @@ func TestMCPHelpAndValidation(t *testing.T) {
 		mcpCall("delete_sandbox", `{"sandbox_id":"../other"}`),
 		mcpCall("create_snapshot", `{}`),
 		mcpCall("list_ports", `{"sandbox_id":null}`),
-		mcpCall("create_sandbox", `{"name":"demo","node_id":"node-one","environment_id":"dev","security_tier":"s0"}`),
-		mcpCall("create_sandbox", `{"name":"demo","node_id":"node-one","environment_id":"dev","trusted_lab":true}`),
-		mcpCall("create_sandbox", `{"name":"demo","node_id":"node-one","environment_id":"dev","runtime":"linux-gpu"}`),
+		mcpCall("create_sandbox", `{"name":"demo","node_id":"node-one","environment_id":"dev","egress":"offline","security_tier":"s0"}`),
+		mcpCall("create_sandbox", `{"name":"demo","node_id":"node-one","environment_id":"dev","egress":"offline","trusted_lab":true}`),
+		mcpCall("create_sandbox", `{"name":"demo","node_id":"node-one","environment_id":"dev","egress":"offline","runtime":"linux-gpu"}`),
 	}
 	out, stderr, err = callRemoteCLI("missing", []string{"mcp"}, strings.Join(bad, ""))
 	if err != nil || stderr != "" || strings.Count(out, `"code":-32602`) != len(bad) {
@@ -66,7 +70,7 @@ func TestMCPToolsPinnedControl(t *testing.T) {
 			_ = json.NewEncoder(w).Encode([]protocol.Node{n, community})
 		case "POST /v1/sandboxes":
 			var b protocol.Sandbox
-			if json.NewDecoder(r.Body).Decode(&b) != nil || b.TrustedLab || b.NodeID != "node-one" || b.Name != "demo" || b.Runtime != "linux-firecracker" || b.Environment.ID != "dev" || b.Resources.VCPU != 2 {
+			if json.NewDecoder(r.Body).Decode(&b) != nil || b.NetworkPolicy == nil || b.NetworkPolicy.EgressMode != protocol.EgressModeDisabled || b.TrustedLab || b.NodeID != "node-one" || b.Name != "demo" || b.Runtime != "linux-firecracker" || b.Environment.ID != "dev" || b.Resources.VCPU != 2 {
 				t.Errorf("invalid sandbox: %+v", b)
 			}
 			fmt.Fprint(w, `{"id":"op-create"}`)
@@ -103,11 +107,11 @@ func TestMCPToolsPinnedControl(t *testing.T) {
 	}
 	input := `{"jsonrpc":"2.0","id":0,"method":"tools/list"}` + "\n" +
 		mcpCall("list_sandboxes", `{}`) +
-		mcpCall("create_sandbox", `{"name":"demo","node_id":"node-one","environment_id":"dev"}`) +
+		mcpCall("create_sandbox", `{"name":"demo","node_id":"node-one","environment_id":"dev","egress":"offline"}`) +
 		mcpCall("create_snapshot", `{"sandbox_id":"sbx-one","name":"backup"}`) +
 		mcpCall("list_ports", `{"sandbox_id":"sbx-one"}`) +
 		mcpCall("delete_sandbox", `{"sandbox_id":"sbx-one"}`) +
-		mcpCall("create_sandbox", `{"name":"demo","node_id":"node-other","environment_id":"dev"}`) +
+		mcpCall("create_sandbox", `{"name":"demo","node_id":"node-other","environment_id":"dev","egress":"offline"}`) +
 		mcpCall("exec", `{"sandbox_id":"sbx-one","argv":["pwd"]}`)
 	out, stderr, err := callRemoteCLI(config, []string{"--url", url, "--ca", ca, "mcp", "--project", "project-one"}, input)
 	lines := strings.Split(strings.TrimSpace(out), "\n")
@@ -224,6 +228,15 @@ func TestMCPFlagScopeAndProject(t *testing.T) {
 	for _, args := range [][]string{{"--project", "../other", "mcp"}, {"mcp", "--project", "invalid project"}} {
 		if out, _, err := callRemoteCLI("unused", args, ""); err == nil || !strings.Contains(err.Error(), "invalid --project") || out != "" {
 			t.Fatalf("%v: %v, %s", args, err, out)
+		}
+	}
+}
+
+func TestMCPTunnelModes(t *testing.T) {
+	for _, a := range []toolArgs{{Egress: "creator", EgressNode: "laptop"}, {Egress: "relay", EgressNode: "managed", Profile: "egp-id"}} {
+		p, err := a.egressPolicy()
+		if err != nil || !p.ProxyPublicWeb || string(p.EgressMode) != a.Egress || p.EgressNodeID != a.EgressNode || p.EgressProfileID != a.Profile {
+			t.Fatal(p, err)
 		}
 	}
 }

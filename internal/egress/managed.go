@@ -67,19 +67,48 @@ func safeEndpoint(host, port string) bool {
 	return strings.Contains(host, ".") && !localName(host)
 }
 
-// PinEndpoint checks every answer and protected alias, then returns a
-// numeric address. TLS still authenticates the original host.
-func PinEndpoint(ctx context.Context, addr string, protected []string) (string, error) {
+// PinEndpoints validates every answer before allowing any connection.
+func PinEndpoints(ctx context.Context, addr string, protected []string) ([]string, error) {
+	return pinEndpoints(ctx, addr, protected, net.DefaultResolver)
+}
+func pinEndpoints(ctx context.Context, addr string, protected []string, resolver Resolver) ([]string, error) {
 	host, port, err := parsePolicyAuthority(addr, "", true)
 	if err != nil || !safeEndpoint(host, port) {
-		return "", errInvalidProxy
+		return nil, errInvalidProxy
 	}
-	s := Server{cfg: Config{Resolver: net.DefaultResolver, DenyHosts: protected}, localAddresses: interfaceAddresses}
+	var deny []string
+	for _, raw := range protected {
+		name, err := hostname(strings.TrimPrefix(strings.TrimSpace(raw), "."))
+		if err != nil {
+			return nil, errInvalidProxy
+		}
+		deny = append(deny, name)
+	}
+	s := Server{cfg: Config{Resolver: resolver, DenyHosts: deny}, localAddresses: interfaceAddresses}
 	ips, err := s.target(ctx, host)
 	if err != nil || len(ips) == 0 {
-		return "", errInvalidProxy
+		return nil, errInvalidProxy
 	}
-	return net.JoinHostPort(ips[0].String(), port), nil
+	var result []string
+	for _, ip := range ips {
+		result = append(result, net.JoinHostPort(ip.String(), port))
+	}
+	return result, nil
+}
+func PinEndpoint(ctx context.Context, addr string, protected []string) (string, error) {
+	all, err := PinEndpoints(ctx, addr, protected)
+	if err != nil {
+		return "", err
+	}
+	return all[0], nil
+}
+func approvedEndpoint(all, allowed []string) string {
+	for _, addr := range all {
+		if slices.Contains(allowed, addr) {
+			return addr
+		}
+	}
+	return ""
 }
 func (d *Daemon) upstream(ctx context.Context, req CheckRequest, protected []string) (*Upstream, error) {
 	var material ProfileRequest
@@ -91,8 +120,9 @@ func (d *Daemon) upstream(ctx context.Context, req CheckRequest, protected []str
 	if err != nil {
 		return nil, errUnavailable
 	}
-	pinned, err := PinEndpoint(ctx, u.address, protected)
-	if err != nil || !slices.Contains(d.Endpoints, pinned) {
+	all, err := PinEndpoints(ctx, u.address, protected)
+	pinned := approvedEndpoint(all, d.Endpoints)
+	if err != nil || pinned == "" {
 		u.Clear()
 		return nil, errUnavailable
 	}
