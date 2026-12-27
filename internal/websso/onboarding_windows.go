@@ -12,7 +12,7 @@ import (
 type onboardingFiles struct{}
 
 func loadOnboarding(c Config) (*onboardingFiles, error) {
-	if c.OnboardingBootstrapFile != "" || c.OnboardingReleaseDir != "" {
+	if c.PublicDERPHost != "" || c.OnboardingBootstrapFile != "" || c.OnboardingReleaseDir != "" {
 		return nil, errors.New("node onboarding requires a Linux or macOS gateway")
 	}
 	return nil, nil

@@ -2,6 +2,17 @@
 
 New creates, including snapshot restores, require an explicit network choice. The control default is `--egress-choice enforce`. The temporary compatibility setting `warn` emits a Warning header and an audit event for legacy clients. Existing records and compute agent defaults stay intact. Schema version remains 3.
 
+## Publish the relay map
+
+For a single public DERP node, set `public_derp_host` in the web gateway JSON to the exact lowercase public DNS name in the signed primary release. Verify that all DNS answers are public and owned by your deployment. Restart only the web gateway. Existing configurations leave this endpoint disabled. No reverse proxy change is required where the gateway already serves onboarding.
+
+```sh
+export DERP_MAP="$PUBLIC_ORIGIN/api/node-onboarding/derpmap.json"
+curl -fsS "$DERP_MAP" | jq -e '.Regions | length == 1'
+```
+
+The endpoint exposes only the public relay name, numeric region and ports with generated labels. Pin the gateway and relay names in the managed service hosts file, allow HTTPS to the gateway and allow TCP to the advertised DERP port. Keep UDP blocked on the managed relay.
+
 ## Choose an exit
 
 ```sh
