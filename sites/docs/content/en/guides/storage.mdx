@@ -27,7 +27,7 @@ Configure `hbx control serve` with `--snapshot-store-local-dir` or S3-compatible
 ```sh
 hbx snapshot create dev-box --name before-refactor --wait
 hbx snapshot list --json
-hbx create dev-box-2 --node NODE --runtime mac-vz --environment ENV.json --from-snapshot SNAPSHOT_ID --wait
+hbx create dev-box-2 --egress offline --node NODE --runtime mac-vz --environment ENV.json --from-snapshot SNAPSHOT_ID --wait
 ```
 
 ## Optional external storage profiles
@@ -36,7 +36,7 @@ Storage profiles describe an external filesystem that a node can mount read-only
 
 ```sh
 hbx storage add --file /absolute/path/storage-profile.json
-hbx create data-box --node NODE --runtime mac-vz --environment ENV.json --mount sample=/data/sample --wait
+hbx create data-box --egress offline --node NODE --runtime mac-vz --environment ENV.json --mount sample=/data/sample --wait
 ```
 
 Mounts are required and read-only unless `--writable` is given. A required mount that is not available keeps the sandbox from becoming ready. Registering a profile does not prove the mount works; the console's storage tab probes the guest for the real mount state. Capacity reported by a network filesystem is logical and says nothing about the host's free disk.

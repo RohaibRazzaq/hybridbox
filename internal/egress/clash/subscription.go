@@ -1,0 +1,254 @@
+// Package clash translates untrusted subscriptions into a minimal, local
+// configuration for a separately installed and digest-pinned mihomo.
+package clash
+
+import (
+	"context"
+	"crypto/sha256"
+	"crypto/tls"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"io"
+	"net"
+	"net/http"
+	"net/url"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/SingularityX-Evolution/hybridbox/internal/egress"
+	"github.com/SingularityX-Evolution/hybridbox/internal/protocol"
+	"gopkg.in/yaml.v3"
+)
+
+var unavailable = errors.New("private subscription or isolated mihomo unavailable")
+
+const maxBody = 2 << 20
+
+func valid(u *url.URL) bool {
+	return u != nil && u.Scheme == "https" && u.Hostname() != "" && u.User == nil && (u.Port() == "" || u.Port() == "443") && u.Fragment == ""
+}
+func fetch(ctx context.Context, raw string, protected []string) ([]byte, error) {
+	req, err := http.NewRequestWithContext(ctx, "GET", raw, nil)
+	if err != nil || !valid(req.URL) {
+		return nil, unavailable
+	}
+	req.Header.Set("User-Agent", "hbx-subscription/1")
+	tr := &http.Transport{DisableKeepAlives: true, MaxResponseHeaderBytes: 32768, TLSClientConfig: &tls.Config{MinVersion: tls.VersionTLS12},
+		DialContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
+			pinned, err := egress.PinEndpoint(ctx, addr, protected)
+			if err != nil {
+				return nil, unavailable
+			}
+			return (&net.Dialer{}).DialContext(ctx, "tcp", pinned)
+		}}
+	defer tr.CloseIdleConnections()
+	c := http.Client{Transport: tr, Timeout: 15 * time.Second, CheckRedirect: func(next *http.Request, via []*http.Request) error {
+		next.Header.Del("Referer")
+		if len(via) > 3 || !valid(next.URL) {
+			return unavailable
+		}
+		return nil
+	}}
+	res, err := c.Do(req)
+	if err != nil {
+		return nil, unavailable
+	}
+	defer res.Body.Close()
+	if res.StatusCode != 200 {
+		return nil, unavailable
+	}
+	body, err := io.ReadAll(io.LimitReader(res.Body, maxBody+1))
+	if err != nil || len(body) > maxBody {
+		clear(body)
+		return nil, unavailable
+	}
+	return body, nil
+}
+
+// Never merge arbitrary YAML into the executable configuration. Use one
+// fixed endpoint. Provider, rule, plugin, listener and dialer fields vanish.
+func rewrite(ctx context.Context, body []byte, protected []string, port int, secret string) ([]byte, error) {
+	var doc struct {
+		Proxies []struct {
+			Type, Server, Username, Password, Cipher, UUID, Network, SNI string
+			Port                                                         int
+			TLS                                                          bool
+		}
+	}
+	if len(body) > maxBody || yaml.Unmarshal(body, &doc) != nil || len(doc.Proxies) == 0 || len(doc.Proxies) > 512 {
+		return nil, unavailable
+	}
+	for _, n := range doc.Proxies {
+		if n.Network != "" && n.Network != "tcp" {
+			continue
+		}
+		node := map[string]any{"name": "selected", "type": n.Type, "port": n.Port, "udp": false}
+		switch n.Type {
+		case "socks5", "http":
+			node["username"] = n.Username
+			node["password"] = n.Password
+			node["tls"] = n.TLS
+		case "ss":
+			if n.Password == "" || n.Cipher == "" || n.Cipher == "none" {
+				continue
+			}
+			node["cipher"] = n.Cipher
+			node["password"] = n.Password
+		case "trojan":
+			if n.Password == "" {
+				continue
+			}
+			node["password"] = n.Password
+		case "vmess", "vless":
+			if n.UUID == "" {
+				continue
+			}
+			node["uuid"] = n.UUID
+			node["tls"] = n.TLS
+			node["network"] = "tcp"
+			if n.Type == "vmess" {
+				node["cipher"] = "auto"
+				node["alterId"] = 0
+			}
+		default:
+			continue
+		}
+		pinned, err := egress.PinEndpoint(ctx, net.JoinHostPort(n.Server, strconv.Itoa(n.Port)), protected)
+		if err != nil {
+			return nil, unavailable
+		}
+		ip, _, _ := net.SplitHostPort(pinned)
+		node["server"] = ip
+		if n.TLS || n.Type == "trojan" {
+			sni := n.SNI
+			if sni == "" {
+				sni = n.Server
+			}
+			if n.Type == "vmess" || n.Type == "vless" {
+				node["servername"] = sni
+			} else {
+				node["sni"] = sni
+			}
+		}
+		return json.Marshal(map[string]any{
+			"mode": "global", "allow-lan": false, "bind-address": "127.0.0.1", "mixed-port": port,
+			"authentication": []string{"hbx:" + secret}, "external-controller": "", "log-level": "silent",
+			"tun": map[string]bool{"enable": false}, "dns": map[string]bool{"enable": false},
+			"profile": map[string]bool{"store-selected": false}, "proxies": []any{node},
+			"proxy-groups": []any{map[string]any{"name": "GLOBAL", "type": "select", "proxies": []string{"selected"}}},
+		})
+	}
+	return nil, unavailable
+}
+
+// Run gives the daemon exactly the lifetime of the authenticated local
+// proxy. A failed launch or child exit never enters direct mode.
+func Run(ctx context.Context, d *egress.Daemon, link, path, digest string) error {
+	if (runtime.GOOS != "linux" && runtime.GOOS != "darwin") || d.Managed || d.Upstream != nil || os.Geteuid() <= 0 || !filepath.IsAbs(path) || len(digest) != 64 {
+		return unavailable
+	}
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	dir, err := os.MkdirTemp("", "hbx-clash-")
+	if err != nil {
+		return unavailable
+	}
+	defer os.RemoveAll(dir)
+	binary := filepath.Join(dir, "mihomo")
+	src, err := os.Open(path)
+	if err != nil {
+		return unavailable
+	}
+	defer src.Close()
+	dst, err := os.OpenFile(binary, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0500)
+	if err != nil {
+		return unavailable
+	}
+	sum := sha256.New()
+	_, err = io.Copy(io.MultiWriter(dst, sum), io.LimitReader(src, 256<<20))
+	if dst.Close() != nil || err != nil || hex.EncodeToString(sum.Sum(nil)) != digest {
+		return unavailable
+	}
+	protected := append([]string{}, d.Protected...)
+	u, err := url.Parse(d.DERPMapURL)
+	if err != nil {
+		return unavailable
+	}
+	protected = append(protected, u.Hostname())
+	setup, stop := context.WithTimeout(ctx, 15*time.Second)
+	defer stop()
+	body, err := fetch(setup, strings.TrimSpace(link), protected)
+	if err != nil {
+		return unavailable
+	}
+	defer clear(body)
+	ln, err := net.Listen("tcp4", "127.0.0.1:0")
+	if err != nil {
+		return unavailable
+	}
+	defer ln.Close()
+	addr := ln.Addr().String()
+	secret := protocol.NewID("auth")
+	cfg, err := rewrite(setup, body, protected, ln.Addr().(*net.TCPAddr).Port, secret)
+	clear(body)
+	if err != nil {
+		return unavailable
+	}
+	defer clear(cfg)
+	file := filepath.Join(dir, "config.yaml")
+	if os.WriteFile(file, cfg, 0600) != nil {
+		return unavailable
+	}
+	clear(cfg)
+	var cmd *exec.Cmd
+	switch runtime.GOOS {
+	case "linux":
+		cmd = exec.CommandContext(ctx, "/usr/bin/systemd-run", "--user", "--scope", "--quiet", "-p", "MemoryMax=256M", "-p", "TasksMax=64", binary, "-d", dir, "-f", file)
+	case "darwin":
+		cmd = exec.CommandContext(ctx, "/usr/bin/sandbox-exec", "-p", "(version 1)(allow default)(deny network-bind)(allow network-bind (local ip \"localhost:*\"))", binary, "-d", dir, "-f", file)
+	default:
+		return unavailable
+	}
+	cmd.Dir = dir
+	cmd.Env = []string{"HOME=" + dir, "GOMEMLIMIT=192MiB", "PATH=/usr/bin:/bin"}
+	if runtime.GOOS == "linux" {
+		cmd.Env = append(cmd.Env, "XDG_RUNTIME_DIR=/run/user/"+strconv.Itoa(os.Geteuid()))
+	}
+	ln.Close()
+	if cmd.Start() != nil {
+		return unavailable
+	}
+	done := make(chan struct{})
+	go func() { cmd.Wait(); cancel(); close(done) }()
+	defer func() { cancel(); <-done }()
+	d.Upstream, err = egress.ParseUpstream("socks5h://hbx:" + secret + "@" + addr)
+	if err != nil {
+		return unavailable
+	}
+	defer d.Upstream.Clear()
+	for {
+		if setup.Err() != nil {
+			return unavailable
+		}
+		conn, err := net.DialTimeout("tcp", addr, 100*time.Millisecond)
+		if err == nil {
+			conn.Close()
+			break
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	if os.Remove(file) != nil {
+		return unavailable
+	}
+	err = d.Run(ctx)
+	if ctx.Err() != nil {
+		return unavailable
+	}
+	return err
+}

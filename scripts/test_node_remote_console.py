@@ -34,7 +34,7 @@ class RemoteNodeConsoleTest(ServiceFixture):
         self.lab.nodes.append(self.remote)
 
     def body(self):
-        return {'name': 'remote-work', 'node_id': 'node-remote',
+        return {'egress': {'mode': 'offline'}, 'name': 'remote-work', 'node_id': 'node-remote',
                 'request_id': 'remote-request-123'}
 
     def calls(self, action):
@@ -114,7 +114,7 @@ class RemoteNodeConsoleTest(ServiceFixture):
     def test_local_demo_duplicate_name_behavior_is_preserved(self):
         self.lab.catalog[0].update(name='research', observed='stopped')
         self.assert_api('name_exists', self.local_app.create,
-                        {'name': 'research', 'node_id': 'node-one', 'request_id': 'local-name-123'})
+                        {'egress': {'mode': 'offline'}, 'name': 'research', 'node_id': 'node-one', 'request_id': 'local-name-123'})
         self.assert_no_allocation()
 
     def test_create_rejects_unready_or_unverified_node_before_intent(self):
@@ -366,7 +366,7 @@ class RemoteNodeConsoleTest(ServiceFixture):
         self.assertEqual(listed['creation'], {
             'runtime': 'linux-firecracker', 'arch': 'amd64', 'environment_id': 'approved-linux',
         })
-        result = self.app.create({'name': 'linux-vm', 'node_id': 'node-linux-legacy', 'request_id': 'linux-legacy-123'})
+        result = self.app.create({'egress': {'mode': 'offline'}, 'name': 'linux-vm', 'node_id': 'node-linux-legacy', 'request_id': 'linux-legacy-123'})
         self.assertEqual(result['sandbox_id'], 'sbx-new')
         command = self.calls('create')[0]
         env_path = Path(command[command.index('--environment') + 1])
@@ -407,7 +407,7 @@ class RemoteNodeConsoleTest(ServiceFixture):
         self.assertEqual(listed['creation'], {
             'runtime': 'linux-firecracker', 'arch': 'amd64', 'environment_id': 'approved-linux-scrubbed',
         })
-        self.app.create({'name': 'linux-vm-2', 'node_id': 'node-linux-scrubbed', 'request_id': 'linux-scrubbed-123'})
+        self.app.create({'egress': {'mode': 'offline'}, 'name': 'linux-vm-2', 'node_id': 'node-linux-scrubbed', 'request_id': 'linux-scrubbed-123'})
         command = self.calls('create')[0]
         env_path = Path(command[command.index('--environment') + 1])
         self.assertEqual(json.loads(env_path.read_text()), linux_recipe)

@@ -36,7 +36,7 @@ class LinuxConsoleTest(ServiceFixture):
         console.save(self.approvals, {'node-linux': self.entry})
 
     def body(self):
-        return {'name': 'linux-work', 'node_id': 'node-linux', 'request_id': 'linux-request-123'}
+        return {'egress': {'mode': 'offline'}, 'name': 'linux-work', 'node_id': 'node-linux', 'request_id': 'linux-request-123'}
 
     def assert_no_allocation(self):
         self.assertFalse([c for c in self.lab.calls if c[0] in ('create', 'start')])

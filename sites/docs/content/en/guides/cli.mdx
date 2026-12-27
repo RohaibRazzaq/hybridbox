@@ -45,7 +45,7 @@ Login uses the OIDC authorization code flow with S256 PKCE on a random loopback 
 ## Create, stop, start, resize and delete
 
 ```sh
-hbx create dev-box --node NODE --runtime mac-vz --environment ENV.json \
+hbx create dev-box --egress offline --node NODE --runtime mac-vz --environment ENV.json \
   --cpu 2 --memory 2048 --disk 4 --idempotency-key dev-box-create-001 --wait
 hbx stop dev-box --idempotency-key dev-box-stop-001 --wait
 hbx resize dev-box --cpu 1 --memory 1536 --idempotency-key dev-box-size-001 --wait
@@ -77,7 +77,7 @@ hbx terminal dev-box --cols 100 --rows 30
 hbx snapshot create dev-box --name before-refactor --wait
 hbx snapshot list --json
 hbx snapshot get SNAPSHOT_ID
-hbx create dev-box-2 --node NODE --runtime linux-firecracker \
+hbx create dev-box-2 --egress offline --node NODE --runtime linux-firecracker \
   --environment ENV.json --from-snapshot SNAPSHOT_ID --wait
 hbx snapshot delete SNAPSHOT_ID
 ```

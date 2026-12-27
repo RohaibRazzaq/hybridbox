@@ -149,6 +149,7 @@ func (c *Client) Do(ctx context.Context, method, path string, body, out any, ide
 		if e != nil {
 			return e
 		}
+		defer clear(b)
 		reader = bytes.NewReader(b)
 	}
 	r, e := http.NewRequestWithContext(ctx, method, c.cfg.URL+path, reader)
@@ -176,6 +177,7 @@ func (c *Client) Do(ctx context.Context, method, path string, body, out any, ide
 	if e != nil {
 		return e
 	}
+	defer clear(raw)
 	if len(raw) > 4<<20 {
 		return errors.New("control response exceeds size limit")
 	}

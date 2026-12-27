@@ -139,7 +139,7 @@ func TestCreateSendsRequestedResources(t *testing.T) {
 	if err := os.WriteFile(env, []byte(`{"id":"ubuntu","arch":"arm64","image":"img","image_sha256":"abc"}`), 0600); err != nil {
 		t.Fatal(err)
 	}
-	out, _, err := callRemoteCLI(config, []string{"--json", "create", "--no-wait", "research", "--node", "studio", "--runtime", "mac-vz", "--environment", env, "--cpu", "4", "--memory", "8192", "--disk", "64", "--idempotency-key", "stable-create-key"}, "")
+	out, _, err := callRemoteCLI(config, []string{"--json", "create", "--egress", "offline", "--no-wait", "research", "--node", "studio", "--runtime", "mac-vz", "--environment", env, "--cpu", "4", "--memory", "8192", "--disk", "64", "--idempotency-key", "stable-create-key"}, "")
 	if err != nil || !strings.Contains(out, `"id":"op-create"`) {
 		t.Fatalf("out=%s err=%v", out, err)
 	}

@@ -2,6 +2,8 @@
 
 Hybridbox 默认隔离沙箱直连公网。当开发任务或 AI Agent 需要访问外部网络（例如拉取依赖、调用外部 API，或经由创建者本机代理如 Clash 访问特定网络）时，M1 提供**创建者侧出口分离**能力：沙箱出网流量不走计算节点宿主网络，而是经由授权加密隧道回流至创建者本机运行的 `hbx daemon`，由创建者本机直连或转发至其私有上游代理。
 
+新建和恢复必须显式选择出口。平台中继、离线模式及本地订阅配置见[操作指南](egress-choice.md)。
+
 相关基础代理机制见 [Sandbox 受控出网](controlled-egress.md)。
 
 ## 架构与数据流
@@ -78,7 +80,7 @@ hbx --config .hbx/client.json daemon \
   --upstream-file ~/.hybridbox/upstream.txt
 ```
 
-3. 创建沙箱时在网络策略中指定 `egress_mode: "creator"` 与 `egress_node_id: "creator-mac"`。沙箱内的 HTTP/HTTPS 客户端通过 `127.0.0.1:3128` 经由加密隧道透明使用创建者出口；当 `hbx daemon` 退出或撤销授权时，活跃连接在 `<1s` 内关闭，且沙箱无法绕过至计算节点公网。
+3. 在 Linux 和 Mac 上使用 `hbx create dev --egress creator --egress-node creator-mac`，对应 `proxy_public_web: true`。在网络策略中指定 `egress_mode: "creator"` 与 `egress_node_id: "creator-mac"`。沙箱内的 HTTP/HTTPS 客户端通过 `127.0.0.1:3128` 经由加密隧道透明使用创建者出口；当 `hbx daemon` 退出或撤销授权时，活跃连接在 `<1s` 内关闭，且沙箱无法绕过至计算节点公网。
 
 ## 相关文档
 

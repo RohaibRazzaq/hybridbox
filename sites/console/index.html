@@ -239,6 +239,18 @@
     <header class="dialog-head"><h2 id="create-title" data-i18n="create.title">创建实例</h2><button id="create-close" class="icon-button" type="button" data-i18n-label="create.close" aria-label="关闭创建窗口"><svg class="icon" aria-hidden="true"><use href="#i-close"/></svg></button></header>
     <label for="vm-name" data-i18n="create.name">名称</label><input id="vm-name" name="name" required pattern="[a-z][a-z0-9\-]{0,62}" maxlength="63" placeholder="my-sandbox" autocomplete="off" autocapitalize="none" spellcheck="false" aria-describedby="vm-name-help"><p id="vm-name-help" class="help" data-i18n="create.nameHelp">小写字母开头，可用数字和连字符。</p>
     <label for="vm-node" data-i18n="create.computer">计算节点</label><select id="vm-node" name="node_id" required></select>
+    <fieldset class="egress-choice">
+      <legend data-i18n="create.egress.title">网络出口</legend>
+      <label><input type="radio" id="exit-creator" name="exit" required><span data-i18n="create.egress.creator">我的 hbx daemon</span></label>
+      <div id="exit-devices" hidden><select id="exit-node" data-i18n-label="create.egress.creator" aria-label="我的 hbx daemon"></select>
+        <p class="help" data-i18n="create.egress.setup">在本机登录并保持 daemon 运行。使用本机代理可加 --upstream-file PATH，订阅可加 --clash-subscription-file PATH。</p>
+        <code>hbx daemon --node my-laptop --name Laptop --derp-map URL</code></div>
+      <label><input type="radio" id="exit-relay" name="exit"><span data-i18n="create.egress.clash">Clash 代理地址</span></label>
+      <div id="exit-proxy" hidden><input id="exit-url" type="password" autocomplete="off" spellcheck="false" maxlength="4096" data-i18n-label="create.egress.clash" aria-label="Clash 代理地址" data-i18n-placeholder="create.egress.example" placeholder="例如 https://proxy.example:443">
+        <p class="help" data-i18n="create.egress.warning">通过平台中继连接公网代理。仅 HTTPS 加密认证信息，HTTP 和 SOCKS5(h) 会明文传输口令。订阅仅限本机 daemon。</p>
+        <p id="exit-unavailable" class="field-error" data-i18n="create.egress.unavailable">当前项目暂无在线中继</p></div>
+      <label><input type="radio" id="exit-offline" name="exit"><span data-i18n="create.egress.offline">离线（无公网）</span></label>
+    </fieldset>
     <div class="pair"><div><label for="create-cpu">vCPU</label><input id="create-cpu" type="number" min="1" step="1" value="2" aria-describedby="create-sizing-help" required></div><div><label for="create-ram" data-i18n="create.memory">内存（MiB）</label><input id="create-ram" type="number" min="512" step="256" value="2048" aria-describedby="create-sizing-help" required></div></div>
     <p id="create-sizing-help" class="help"></p><p class="help" data-i18n="create.note">工作盘 1 GiB，默认不挂载外部 FUSE 存储插件（按需在数据源中配置）。</p>
     <p id="create-error" class="field-error" role="alert" hidden></p>

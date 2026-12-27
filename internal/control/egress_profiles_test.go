@@ -1,0 +1,160 @@
+package control
+
+import (
+	"bytes"
+	"context"
+	"crypto/ed25519"
+	"encoding/json"
+	"github.com/SingularityX-Evolution/hybridbox/internal/authz"
+	"github.com/SingularityX-Evolution/hybridbox/internal/egress"
+	"github.com/SingularityX-Evolution/hybridbox/internal/protocol"
+	"github.com/SingularityX-Evolution/hybridbox/internal/transport"
+	"path/filepath"
+	"tailscale.com/types/key"
+	"testing"
+	"time"
+)
+
+func TestEgressDefaultChoiceAndLegacyRestart(t *testing.T) {
+	f := newFixture(t, "operator")
+	n, c := f.readyNode()
+	b := spec(n.ID, "legacy")
+	for _, p := range []*protocol.NetworkPolicy{nil, {}, {EgressMode: protocol.EgressModeHost}} {
+		b.NetworkPolicy = p
+		status, raw := f.request(f.client, f.alice, "POST", "/v1/sandboxes", "", b)
+		if status != 400 || !bytes.Contains(raw, []byte("egress_choice_required")) {
+			t.Fatal("missing explicit choice accepted", status)
+		}
+	}
+	b.NetworkPolicy = nil
+	b.FromSnapshotID = "snap-clone"
+	if status, _ := f.request(f.client, f.alice, "POST", "/v1/sandboxes", "clone-key", b); status != 400 {
+		t.Fatal("implicit restore")
+	}
+	b.FromSnapshotID = ""
+	f.s.cfg.EgressChoice = "warn"
+	status, raw := f.request(f.client, f.alice, "POST", "/v1/sandboxes", "legacy-key", b)
+	op := decode[protocol.Operation](t, status, raw, 202)
+	f.s.cfg.EgressChoice = "enforce"
+	status, raw = f.request(f.client, f.alice, "POST", "/v1/sandboxes", "legacy-key", b)
+	if replay := decode[protocol.Operation](t, status, raw, 202); replay.ID != op.ID {
+		t.Fatal("legacy receipt changed")
+	}
+	for i, state := range []string{"running", "stopped"} {
+		status, raw = f.request(c, "", "POST", "/v1/nodes/self/reports", "", resultFor(op, protocol.RuntimeState{ID: op.SandboxID, State: state, Ready: i == 0, BootID: "boot-one"}))
+		decode[map[string]bool](t, status, raw, 200)
+		action := []string{"stop", "start"}[i]
+		status, raw = f.request(f.client, f.alice, "POST", "/v1/sandboxes/"+op.SandboxID+"/actions", action+"-key", protocol.ActionRequest{ExpectedRevision: int64(i + 1), Action: action})
+		op = decode[protocol.Operation](t, status, raw, 202)
+	}
+	stored, err := get[protocol.Sandbox](f.s.store.db, "sandbox", op.SandboxID)
+	if err != nil || stored.NetworkPolicy != nil || stored.Generation != 2 {
+		t.Fatal("legacy policy mutated")
+	}
+	status, _ = f.request(f.client, f.alice, "POST", "/v1/egress/set", "", map[string]any{"sandbox_id": stored.ID, "revision": stored.Revision, "creator": "laptop"})
+	if status != 409 {
+		t.Fatal("online migration allowed")
+	}
+}
+func TestEgressRelayMaterialBoundToGrant(t *testing.T) {
+	f, _ := newSnapshotFixture(t, "operator", 8, 1024)
+	n, compute := f.readyNode()
+	workloadNode(t, f, n, compute)
+	relay, device, _ := f.enroll(f.enrollment(60))
+	now := time.Now().UTC()
+	f.s.now = func() time.Time { return now }
+	f.s.cfg.ManagedRelays = []string{relay.ID}
+	db := f.s.store.db
+	secret := []byte("https://u:synthetic@proxy.example:443")
+	status, raw := f.request(f.client, f.alice, "POST", "/v1/egress/profiles", "profile-retry", egress.ProfileRequest{URL: secret})
+	p := decode[egress.Profile](t, status, raw, 201)
+	status, raw = f.request(f.client, f.alice, "POST", "/v1/egress/profiles", "profile-retry", egress.ProfileRequest{URL: secret})
+	if again := decode[egress.Profile](t, status, raw, 200); again != p {
+		t.Fatal("profile retry changed")
+	}
+	record, err := get[sealedProfile](db, "egress-profile", p.ID)
+	if err != nil || record.Owner != "alice" || len(record.Sealed) == 0 {
+		t.Fatal("missing sealed profile")
+	}
+	data, _ := json.Marshal(record)
+	if bytes.Contains(append(data, raw...), []byte("synthetic")) || bytes.Contains(record.Sealed, secret) {
+		t.Fatal("exposed secret")
+	}
+	relay.OwnerKind = "project"
+	relay.Owner = relay.Project
+	if err := put(db, "node", relay.ID, relay); err != nil {
+		t.Fatal(err)
+	}
+	isolateEgressRelay()
+	ctx := t.Context()
+	region, err := transport.NewLocalRelay(ctx, "127.0.0.1:0", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer region.Close()
+	pub := f.s.grantKey.Public().(ed25519.PublicKey)
+	srv, err := transport.NewServer(ctx, transport.Config{NodeID: relay.ID, KeyPath: filepath.Join(t.TempDir(), "peer"), Region: region.Region, GrantPublicKey: pub, Lookup: func(context.Context, string, string) (protocol.Sandbox, protocol.Service, error) {
+		return protocol.Sandbox{}, protocol.Service{}, egressDenied()
+	}, Authorize: func(context.Context, protocol.Grant) error { return egressDenied() }})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer srv.Close()
+	status, raw = f.request(device, "", "POST", "/v1/nodes/self/lease", "", protocol.NodeLeaseRequest{InstanceID: "relay-process"})
+	decode[protocol.NodeLease](t, status, raw, 200)
+	proof := "?instance_id=relay-process&lease_epoch=1"
+	reg := egress.Registration{NodeID: relay.ID, InstanceID: "relay-process", Name: "Project Relay", Role: protocol.NodeRoleEgressOnly, ProxyKind: "managed", PeerKey: srv.PeerKey(), Address: srv.Address(), Features: []string{"proxy_public_web"}}
+	status, raw = f.request(device, "", "POST", "/v1/egress/nodes"+proof, "", reg)
+	if node := decode[egress.NodeStatus](t, status, raw, 200); node.Status.Mode != protocol.EgressModeRelay {
+		t.Fatal("wrong mode")
+	}
+	n, err = get[protocol.Node](db, "node", n.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	n.PeerKey = key.NewNode().Public().String()
+	n.Address = "transport"
+	n.LastSeen = now
+	if err := put(db, "node", n.ID, n); err != nil {
+		t.Fatal(err)
+	}
+	b := spec(n.ID, "relay-box")
+	b.NetworkPolicy = &protocol.NetworkPolicy{EgressMode: protocol.EgressModeRelay, EgressNodeID: relay.ID, EgressProfileID: p.ID, ProxyPublicWeb: true}
+	if status, _ := f.request(f.client, f.bob, "POST", "/v1/sandboxes", "other-profile", b); status != 403 {
+		t.Fatal("cross-owner profile accepted", status)
+	}
+	status, raw = f.request(f.client, f.alice, "POST", "/v1/sandboxes", "managed-create", b)
+	op := decode[protocol.Operation](t, status, raw, 202)
+	b.ID = op.SandboxID
+	status, raw = f.request(compute, "", "POST", "/v1/egress/grants", "", egress.GrantRequest{NodeID: relay.ID, SandboxID: b.ID, Generation: 1, SourcePeerKey: n.PeerKey})
+	conn := decode[protocol.Connection](t, status, raw, 201)
+	g, err := authz.Verify(pub, conn.Grant, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req := egress.CheckRequest{NodeID: relay.ID, GrantID: g.ID, SandboxID: b.ID}
+	path := "/v1/egress/profiles/material?instance_id=relay-process&lease_epoch=1"
+	if status, _ := f.request(compute, "", "POST", path, "", req); status != 403 {
+		t.Fatal("compute received secret")
+	}
+	if status, _ := f.request(f.client, f.alice, "POST", path, "", req); status != 403 {
+		t.Fatal("user received secret")
+	}
+	if status, _ := f.request(device, "", "POST", "/v1/egress/profiles/material", "", req); status != 403 {
+		t.Fatal("missing lease accepted")
+	}
+	status, raw = f.request(device, "", "POST", path, "", req)
+	if status != 200 {
+		t.Fatal("material rejected", status)
+	}
+	var result egress.ProfileRequest
+	if json.Unmarshal(raw, &result) != nil || !bytes.Equal(result.URL, secret) {
+		t.Fatal("wrong profile")
+	}
+	if err := put(db, "revoked-grant", g.ID, "revoked"); err != nil {
+		t.Fatal(err)
+	}
+	if status, _ := f.request(device, "", "POST", path, "", req); status != 403 {
+		t.Fatal("revoked grant accepted")
+	}
+}

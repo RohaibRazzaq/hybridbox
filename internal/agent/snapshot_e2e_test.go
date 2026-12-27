@@ -334,11 +334,12 @@ func TestEndToEndControlLocalStoreAgentSnapshotLifecycle(t *testing.T) {
 	// 4. Create source arm64 sandbox and populate its workspace (~3 MiB).
 	var createOp protocol.Operation
 	srcSpec := protocol.Sandbox{
-		Name:        "src-arm",
-		NodeID:      enrolled.Node.ID,
-		Runtime:     "mac-vz",
-		Environment: protocol.Environment{ID: armRecipe.ID, Arch: armRecipe.Arch, Image: armRecipe.Image, ImageSHA256: armRecipe.ImageSHA256},
-		Resources:   protocol.Resources{VCPU: 2, MemoryMiB: 2048, DiskGiB: 4},
+		NetworkPolicy: &protocol.NetworkPolicy{EgressMode: protocol.EgressModeDisabled},
+		Name:          "src-arm",
+		NodeID:        enrolled.Node.ID,
+		Runtime:       "mac-vz",
+		Environment:   protocol.Environment{ID: armRecipe.ID, Arch: armRecipe.Arch, Image: armRecipe.Image, ImageSHA256: armRecipe.ImageSHA256},
+		Resources:     protocol.Resources{VCPU: 2, MemoryMiB: 2048, DiskGiB: 4},
 	}
 	if err := userClient.Do(ctx, http.MethodPost, "/v1/sandboxes", srcSpec, &createOp, "e2e-create-src"); err != nil {
 		t.Fatal(err)
@@ -399,6 +400,7 @@ func TestEndToEndControlLocalStoreAgentSnapshotLifecycle(t *testing.T) {
 	// 8. Create cross-arch (amd64 linux-firecracker) sandbox restoring from S2!
 	var restoreOp protocol.Operation
 	dstSpec := protocol.Sandbox{
+		NetworkPolicy:  &protocol.NetworkPolicy{EgressMode: protocol.EgressModeDisabled},
 		Name:           "dst-amd",
 		NodeID:         enrolled.Node.ID,
 		Runtime:        "linux-firecracker",
@@ -648,7 +650,8 @@ func largeSnapshotPaginationAndReplay(t *testing.T, databaseConfig string) {
 	// Create two source sandboxes.
 	var sb1Op, sb2Op protocol.Operation
 	spec1 := protocol.Sandbox{
-		Name: "big-src", NodeID: h.nodeID, Runtime: "mac-vz",
+		NetworkPolicy: &protocol.NetworkPolicy{EgressMode: protocol.EgressModeDisabled},
+		Name:          "big-src", NodeID: h.nodeID, Runtime: "mac-vz",
 		Environment: protocol.Environment{ID: h.armRecipe.ID, Arch: h.armRecipe.Arch, Image: h.armRecipe.Image, ImageSHA256: h.armRecipe.ImageSHA256},
 		Resources:   protocol.Resources{VCPU: 2, MemoryMiB: 2048, DiskGiB: 4},
 	}
@@ -754,7 +757,8 @@ func largeSnapshotPaginationAndReplay(t *testing.T, databaseConfig string) {
 	// Now restore the 6,100-chunk snapshot onto a new sandbox (requires 24+ paginated GET ?chunks=1 calls)!
 	var restoreOp protocol.Operation
 	restoreSpec := protocol.Sandbox{
-		Name: "big-dst", NodeID: h.nodeID, Runtime: "linux-firecracker", FromSnapshotID: snap1.SnapshotID,
+		NetworkPolicy: &protocol.NetworkPolicy{EgressMode: protocol.EgressModeDisabled},
+		Name:          "big-dst", NodeID: h.nodeID, Runtime: "linux-firecracker", FromSnapshotID: snap1.SnapshotID,
 		Environment: protocol.Environment{ID: h.amdRecipe.ID, Arch: h.amdRecipe.Arch, Image: h.amdRecipe.Image, ImageSHA256: h.amdRecipe.ImageSHA256, Kernel: h.amdRecipe.Kernel, KernelSHA256: h.amdRecipe.KernelSHA256},
 		Resources:   protocol.Resources{VCPU: 2, MemoryMiB: 2048, DiskGiB: 4},
 	}
@@ -869,7 +873,8 @@ func TestAgentRestoreFailsClosedWhenRuntimeDropsFile(t *testing.T) {
 
 	var srcOp protocol.Operation
 	srcSpec := protocol.Sandbox{
-		Name: "src-drop", NodeID: h.nodeID, Runtime: "mac-vz",
+		NetworkPolicy: &protocol.NetworkPolicy{EgressMode: protocol.EgressModeDisabled},
+		Name:          "src-drop", NodeID: h.nodeID, Runtime: "mac-vz",
 		Environment: protocol.Environment{ID: h.armRecipe.ID, Arch: h.armRecipe.Arch, Image: h.armRecipe.Image, ImageSHA256: h.armRecipe.ImageSHA256},
 		Resources:   protocol.Resources{VCPU: 2, MemoryMiB: 2048, DiskGiB: 4},
 	}
@@ -890,7 +895,8 @@ func TestAgentRestoreFailsClosedWhenRuntimeDropsFile(t *testing.T) {
 
 	var dstOp protocol.Operation
 	dstSpec := protocol.Sandbox{
-		Name: "dst-drop", NodeID: h.nodeID, Runtime: "mac-vz", FromSnapshotID: snapResp.SnapshotID,
+		NetworkPolicy: &protocol.NetworkPolicy{EgressMode: protocol.EgressModeDisabled},
+		Name:          "dst-drop", NodeID: h.nodeID, Runtime: "mac-vz", FromSnapshotID: snapResp.SnapshotID,
 		Environment: protocol.Environment{ID: h.armRecipe.ID, Arch: h.armRecipe.Arch, Image: h.armRecipe.Image, ImageSHA256: h.armRecipe.ImageSHA256},
 		Resources:   protocol.Resources{VCPU: 2, MemoryMiB: 2048, DiskGiB: 4},
 	}
@@ -958,7 +964,8 @@ func TestEndToEndRealFrameStreamGuestExportImport(t *testing.T) {
 
 	var srcOp protocol.Operation
 	srcSpec := protocol.Sandbox{
-		Name: "guest-src", NodeID: h.nodeID, Runtime: "mac-vz",
+		NetworkPolicy: &protocol.NetworkPolicy{EgressMode: protocol.EgressModeDisabled},
+		Name:          "guest-src", NodeID: h.nodeID, Runtime: "mac-vz",
 		Environment: protocol.Environment{ID: h.armRecipe.ID, Arch: h.armRecipe.Arch, Image: h.armRecipe.Image, ImageSHA256: h.armRecipe.ImageSHA256},
 		Resources:   protocol.Resources{VCPU: 2, MemoryMiB: 2048, DiskGiB: 4},
 	}
@@ -992,7 +999,8 @@ func TestEndToEndRealFrameStreamGuestExportImport(t *testing.T) {
 
 	var dstOp protocol.Operation
 	dstSpec := protocol.Sandbox{
-		Name: "guest-dst", NodeID: h.nodeID, Runtime: "linux-firecracker", FromSnapshotID: snap.SnapshotID,
+		NetworkPolicy: &protocol.NetworkPolicy{EgressMode: protocol.EgressModeDisabled},
+		Name:          "guest-dst", NodeID: h.nodeID, Runtime: "linux-firecracker", FromSnapshotID: snap.SnapshotID,
 		Environment: protocol.Environment{ID: h.amdRecipe.ID, Arch: h.amdRecipe.Arch, Image: h.amdRecipe.Image, ImageSHA256: h.amdRecipe.ImageSHA256, Kernel: h.amdRecipe.Kernel, KernelSHA256: h.amdRecipe.KernelSHA256},
 		Resources:   protocol.Resources{VCPU: 2, MemoryMiB: 2048, DiskGiB: 4},
 	}
@@ -2462,11 +2470,12 @@ func newE2EFixture(t *testing.T, tmp string) *e2eFixture {
 	step()
 	var createOp protocol.Operation
 	srcSpec := protocol.Sandbox{
-		Name:        "r6-box",
-		NodeID:      enrolled.Node.ID,
-		Runtime:     "mac-vz",
-		Environment: protocol.Environment{ID: armRecipe.ID, Arch: armRecipe.Arch, Image: armRecipe.Image, ImageSHA256: armRecipe.ImageSHA256},
-		Resources:   protocol.Resources{VCPU: 2, MemoryMiB: 2048, DiskGiB: 4},
+		NetworkPolicy: &protocol.NetworkPolicy{EgressMode: protocol.EgressModeDisabled},
+		Name:          "r6-box",
+		NodeID:        enrolled.Node.ID,
+		Runtime:       "mac-vz",
+		Environment:   protocol.Environment{ID: armRecipe.ID, Arch: armRecipe.Arch, Image: armRecipe.Image, ImageSHA256: armRecipe.ImageSHA256},
+		Resources:     protocol.Resources{VCPU: 2, MemoryMiB: 2048, DiskGiB: 4},
 	}
 	if err := userClient.Do(ctx, http.MethodPost, "/v1/sandboxes", srcSpec, &createOp, "r6-box-idem-1"); err != nil {
 		t.Fatal(err)
@@ -3671,11 +3680,12 @@ func TestAgentR8StartupDecoupledFromRemote503AndHistorical404(t *testing.T) {
 	// heartbeats cleanly, and executes another sandbox command without restarting!
 	var box2Op protocol.Operation
 	st, raw = f.reqUser("POST", "/v1/sandboxes", "r8-p11-other-box", protocol.Sandbox{
-		Name:        "r8-other-box",
-		NodeID:      f.nodeID,
-		Runtime:     "mac-vz",
-		Environment: protocol.Environment{ID: armRecipe.ID, Arch: armRecipe.Arch, Image: armRecipe.Image, ImageSHA256: armRecipe.ImageSHA256},
-		Resources:   protocol.Resources{VCPU: 2, MemoryMiB: 2048, DiskGiB: 4},
+		NetworkPolicy: &protocol.NetworkPolicy{EgressMode: protocol.EgressModeDisabled},
+		Name:          "r8-other-box",
+		NodeID:        f.nodeID,
+		Runtime:       "mac-vz",
+		Environment:   protocol.Environment{ID: armRecipe.ID, Arch: armRecipe.Arch, Image: armRecipe.Image, ImageSHA256: armRecipe.ImageSHA256},
+		Resources:     protocol.Resources{VCPU: 2, MemoryMiB: 2048, DiskGiB: 4},
 	})
 	if st != http.StatusAccepted {
 		t.Fatalf("create other sandbox: %d %s", st, string(raw))

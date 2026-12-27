@@ -147,7 +147,7 @@ type noopEgress struct{}
 
 func (noopEgress) ValidateEgressPolicy(_ querier, _ actor, b protocol.Sandbox) error {
 	// An older host proxy must never silently serve a creator-only request.
-	if p := b.NetworkPolicy; p != nil && p.EgressMode == protocol.EgressModeCreator {
+	if p := b.NetworkPolicy; p != nil && p.EgressMode.Tunnel() {
 		return fail(400, "unsupported_egress", "egress mode unavailable")
 	}
 	return nil

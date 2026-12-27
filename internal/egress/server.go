@@ -142,7 +142,7 @@ func normalize(c Config) (Config, error) {
 // Start takes ownership of a supplied private Unix listener only on success.
 // A nil Listener creates the validated loopback TCP listener instead.
 func Start(parent context.Context, c Config) (*Server, error) {
-	if c.Policy != nil && c.Policy.EgressMode == protocol.EgressModeCreator {
+	if c.Policy != nil && c.Policy.EgressMode.Tunnel() {
 		return nil, errors.New("creator egress requires authenticated transport")
 	}
 	c, e := normalize(c)
@@ -245,7 +245,7 @@ func (l *limitedListener) Accept() (net.Conn, error) {
 		<-l.server.slots
 		return nil, e
 	}
-	return l.server.track(c, true), nil
+	return &mixedConn{Conn: l.server.track(c, true), server: l.server}, nil
 }
 func (s *Server) audit(start time.Time, method, host, port, outcome, reason string) {
 	if s.cfg.Audit != nil {

@@ -132,7 +132,40 @@ function nodeAccessReady(node) {
 }
 function nodeVerified(node) { return nodeRuntimeReady(node) && nodeAccessReady(node); }
 function usableNode(node) { return nodeVerified(node) && Boolean(nodeCreation(node)); }
-function canSubmitCreate() { return canWrite() && app.connected && usableNode(nodeFor($('vm-node').value)); }
+let relayID = '', sealedExit = '', exitLoad = 0;
+function exitChoice() {
+  if ($('exit-offline').checked) return {mode: 'offline'};
+  if ($('exit-creator').checked && $('exit-node').value) return {mode: 'creator', node_id: $('exit-node').value};
+  if ($('exit-relay').checked && relayID && (sealedExit || $('exit-url').value.trim())) return {mode: 'relay', node_id: relayID};
+  return null;
+}
+function showExit() {
+  $('exit-devices').hidden = !$('exit-creator').checked;
+  $('exit-proxy').hidden = !$('exit-relay').checked;
+  $('exit-unavailable').hidden = !!relayID;
+  $('create-submit').disabled = app.createSubmitting || !canSubmitCreate();
+}
+async function loadExits() {
+  const epoch = ++exitLoad;
+  relayID = sealedExit = $('exit-url').value = '';
+  for (const id of ['exit-creator', 'exit-relay', 'exit-offline']) $(id).checked = false;
+  $('exit-node').replaceChildren();
+  showExit();
+  let nodes;
+  try { nodes = await api('/api/egress/nodes'); } catch { nodes = []; }
+  if (epoch !== exitLoad) return;
+  const choices = [];
+  for (const n of Array.isArray(nodes) ? nodes : []) {
+    if (n.status?.state === 'revoked' || !n.features?.includes('proxy_public_web')) continue;
+    if (n.status.mode === 'relay') { if (n.status.state === 'connected' && !relayID) relayID = n.node_id; continue; }
+    const option = el('option', '', [n.name || n.node_id, n.os, n.arch, n.status.proxy_kind, n.status.state].join(' · '));
+    option.value = n.node_id; choices.push(option);
+  }
+  if (!choices.length) { const empty = el('option', '', t('create.egress.none')); empty.value = ''; choices.push(empty); }
+  $('exit-node').replaceChildren(...choices);
+  showExit();
+}
+function canSubmitCreate() { return !!exitChoice() && canWrite() && app.connected && usableNode(nodeFor($('vm-node').value)); }
 function pending(sandbox) { return app.busy.has(sandbox.id) || (app.data?.operations || []).some((op) => op.sandbox_id === sandbox.id && !finalOperations.has(lower(op.state))); }
 function isProjectBlocked() { return app.workspaceTransitioning || app.workspaceSwitching || app.reconcilingSession || app.identityPendingSync || app.selfMutationInFlight > 0; }
 function canWrite() { return app.authorized && !isProjectBlocked() && (app.authMode !== 'sso' || ['owner', 'operator'].includes(app.user?.role)); }
@@ -1697,6 +1730,7 @@ function openResize(sandbox) {
 }
 function openCreate(nodeID) {
   if (!canWrite() || !app.connected || !app.data?.nodes.some(usableNode)) return;
+  loadExits();
   $('vm-node').replaceChildren(); for (const node of app.data.nodes.filter(usableNode)) { const choice = nodeCreation(node); const option = el('option', '', `${node.name} · ${choice.runtime} / ${choice.arch}`); option.value = node.id; $('vm-node').append(option); }
   if (nodeID && app.data.nodes.some(node => node.id === nodeID && usableNode(node))) $('vm-node').value = nodeID;
   $('create-cpu').value = '2'; $('create-ram').value = '2048'; showSizing('create', creationSizing());
@@ -1747,7 +1781,7 @@ function renderDetail() {
   }
   const info = $('detail-info'); const node = nodeFor(sandbox.node_id); const detailSignature = JSON.stringify([sandbox, node?.name, node?.online, sandbox.owner ? personName(sandbox.owner) : '']);
   if (app.detailSignature !== detailSignature) { app.detailSignature = detailSignature; info.replaceChildren();
-  for (const [key, value] of [['vCPU', sandbox.resources?.vcpu || 0], [t('detail.memory'), (sandbox.resources?.memory_mib || 0) / 1024 + ' GiB'], [t('detail.disk'), (sandbox.resources?.disk_gib ?? '—') + ' GiB'], [t('detail.environment'), sandbox.environment?.id || t('detail.environment.default')], [t('detail.node'), node?.name || short(sandbox.node_id)], [t('detail.connection'), node?.revoked ? t('node.state.revoked') : node?.online ? t('node.state.online') : t('node.state.offline')], [t('detail.runtime'), live`${runtimeLabel(sandbox.runtime)} · ${sandbox.environment?.arch || '—'}`], [t('detail.readiness'), labels[lower(sandbox.readiness)] || sandbox.readiness || t('state.unchecked')], [t('detail.owner'), sandbox.owner ? personName(sandbox.owner) : t('detail.owner.none')], [t('detail.access'), accessLabel(sandbox)]]) info.append(el('dt', '', key), el('dd', '', value));
+  for (const [key, value] of [[t('create.egress.title'), sandbox.network_policy?.egress_mode || t('create.egress.legacy')], ['vCPU', sandbox.resources?.vcpu || 0], [t('detail.memory'), (sandbox.resources?.memory_mib || 0) / 1024 + ' GiB'], [t('detail.disk'), (sandbox.resources?.disk_gib ?? '—') + ' GiB'], [t('detail.environment'), sandbox.environment?.id || t('detail.environment.default')], [t('detail.node'), node?.name || short(sandbox.node_id)], [t('detail.connection'), node?.revoked ? t('node.state.revoked') : node?.online ? t('node.state.online') : t('node.state.offline')], [t('detail.runtime'), live`${runtimeLabel(sandbox.runtime)} · ${sandbox.environment?.arch || '—'}`], [t('detail.readiness'), labels[lower(sandbox.readiness)] || sandbox.readiness || t('state.unchecked')], [t('detail.owner'), sandbox.owner ? personName(sandbox.owner) : t('detail.owner.none')], [t('detail.access'), accessLabel(sandbox)]]) info.append(el('dt', '', key), el('dd', '', value));
   text('detail-node-label', live`${node?.name || short(sandbox.node_id)} · ${runtimeLabel(sandbox.runtime)}`);
   const technical = $('detail-technical'); technical.replaceChildren(); for (const [key, value] of [[t('detail.id'), sandbox.id], [t('node.id'), sandbox.node_id], [t('detail.ownerId'), sandbox.owner || '—'], [t('detail.desired'), labels[lower(sandbox.desired)] || sandbox.desired], [t('detail.generation'), sandbox.generation], [t('detail.bootId'), sandbox.boot_id || '—']]) technical.append(el('dt', '', key), el('dd', 'mono', value));
   }
@@ -2625,12 +2659,21 @@ $('ports-custom-form')?.addEventListener('submit', event => {
 document.addEventListener?.('click', event => { if (app.centerMenuOpen && !$('center-tab-add-wrap').contains(event.target)) setCenterMenuOpen(false); });
 document.addEventListener?.('keydown', event => { if (event.key === 'Escape' && app.centerMenuOpen) { event.preventDefault(); setCenterMenuOpen(false, {focus: true}); } });
 $('mount-refresh').addEventListener('click', checkMounts); $('files-refresh').addEventListener('click', () => browse(app.files.get(app.selected)?.path || '/workspace')); document.querySelectorAll('[data-root]').forEach(button => button.addEventListener('click', () => browse(button.dataset.root))); $('preview-close').addEventListener('click', () => closeFilePreview({focus: true})); $('preview-back').addEventListener('click', () => closeFilePreview({focus: true})); $('files-up').addEventListener('click', () => { const path = parentDirectory(app.files.get(app.selected)); if (path) void browse(path); }); $('file-search').addEventListener('input', () => { const record = app.files.get(app.selected); if (record) renderFiles(record); });
+for (const id of ['exit-creator', 'exit-relay', 'exit-offline', 'exit-node']) $(id).addEventListener('change', showExit);
+$('exit-url').addEventListener('input', () => { sealedExit = ''; showExit(); });
+$('create-dialog').addEventListener('close', () => { exitLoad++; sealedExit = $('exit-url').value = ''; });
 $('create-open').addEventListener('click', () => openCreate());
 $('vm-node').addEventListener('change', () => { showSizing('create', creationSizing()); $('create-submit').disabled = app.createSubmitting || !canSubmitCreate(); });
 $('create-close').addEventListener('click', () => $('create-dialog').close()); $('create-cancel').addEventListener('click', () => $('create-dialog').close()); $('create-dialog').addEventListener('cancel', event => { if (app.createSubmitting) event.preventDefault(); });
 $('create-form').addEventListener('submit', async event => {
   event.preventDefault(); const button = $('create-submit'); if (button.disabled || !canSubmitCreate()) return; button.disabled = true; app.createSubmitting = true; $('create-close').disabled = true; $('create-cancel').disabled = true; text('create-submit', t('common.sending')); $('create-error').hidden = true;
-  try { const name = $('vm-name').value.trim(); const nodeID = $('vm-node').value; const sizing = readSizing('create', creationSizing()); const fingerprint = JSON.stringify([name, nodeID, sizing]); if (app.createFingerprint && app.createFingerprint !== fingerprint) app.createRequest = crypto.randomUUID(); app.createFingerprint = fingerprint; const operation = await api('/api/sandboxes', {name, node_id: nodeID, ...sizing, request_id: app.createRequest}); $('create-dialog').close(); $('vm-name').value = ''; changeView('sandboxes'); toast(t('toast.creating', {name})); await refresh(); if (operation.sandbox_id && app.data.sandboxes.some(s => s.id === operation.sandbox_id)) select(operation.sandbox_id); }
+  try { const name = $('vm-name').value.trim(); const nodeID = $('vm-node').value; const sizing = readSizing('create', creationSizing()); const egress = exitChoice();
+    if (egress.mode === 'relay') {
+      if (!sealedExit) sealedExit = (await api('/api/egress/profiles', {url: $('exit-url').value.trim()})).id;
+      $('exit-url').value = '';
+      egress.profile_id = sealedExit;
+    }
+    const fingerprint = JSON.stringify([name, nodeID, sizing, egress]); if (app.createFingerprint && app.createFingerprint !== fingerprint) app.createRequest = crypto.randomUUID(); app.createFingerprint = fingerprint; const operation = await api('/api/sandboxes', {name, node_id: nodeID, egress, ...sizing, request_id: app.createRequest}); $('create-dialog').close(); $('vm-name').value = ''; changeView('sandboxes'); toast(t('toast.creating', {name})); await refresh(); if (operation.sandbox_id && app.data.sandboxes.some(s => s.id === operation.sandbox_id)) select(operation.sandbox_id); }
   catch (error) { text('create-error', errorText(error)); $('create-error').hidden = false; }
   finally { app.createSubmitting = false; $('create-close').disabled = false; $('create-cancel').disabled = false; button.disabled = !canSubmitCreate(); text('create-submit', t('create.submit')); }
 });

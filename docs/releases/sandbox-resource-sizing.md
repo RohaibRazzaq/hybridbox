@@ -31,7 +31,7 @@ NO_PROXY=127.0.0.1,localhost,::1 no_proxy=127.0.0.1,localhost,::1 \
 在两个不同架构的独立 KVM 测试节点上，按[镜像和 Linux 主机说明](../../images/README.md)用批准的内核、根盘和候选 Helper。每个节点使用测试专用控制面、库、允许列表、Helper 根目录、节点身份及测试用户。确认 `/dev/kvm`、Firecracker/jailer 1.17.0，并验证候选 Host Helper 的 `probe`、节点在线连接及能力字段。先用一台普通节点，再用已配对的项目共享节点，各自使用本次的空状态和测试实例。
 
 ```sh
-hbx create sizing-test --runtime linux-firecracker --node TEST-NODE \
+hbx create sizing-test --egress offline --runtime linux-firecracker --node TEST-NODE \
   --environment /absolute/test-environment.json --cpu 1 --memory 1536 --disk 1 --wait
 hbx exec sizing-test -- sh -ceu 'printf root > "$HOME/sizing-root"; printf work > /workspace/sizing-work; sync'
 hbx exec sizing-test -- sh -ceu 'nproc --all; grep MemTotal /proc/meminfo; cat /etc/hybridbox/sandbox-id /proc/sys/kernel/random/boot_id; findmnt -T "$HOME/sizing-root"; findmnt -T /workspace/sizing-work; sha256sum "$HOME/sizing-root" /workspace/sizing-work'

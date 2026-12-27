@@ -129,7 +129,7 @@ test('retry sends a new request, is limited to the latest failure and never repe
   assert.equal(ui.work.retryButton(failed), null);
 });
 test('a failed creation reopens the form with a free name instead of sending it again', () => {
-  const ui = ready(load()); const failed = op('web-2', 'create', 'failed', 5); let calls = 0; ui.setAPI(async () => { calls++; });
+  const ui = ready(load()); const failed = op('web-2', 'create', 'failed', 5); let calls = 0; ui.setAPI(async path => { if (path !== '/api/egress/nodes') calls++; });
   ui.app.data.sandboxes = [box('web-2', {observed: 'failed', readiness: 'notready', resources: {vcpu: 4, memory_mib: 4096}}), box('web-3')]; ui.app.data.operations = [failed];
   ui.work.retryAction(failed)();
   assert.equal(ui.node('create-dialog').open, true); assert.equal(ui.node('vm-name').value, 'web-4'); assert.equal(ui.node('create-cpu').value, '4'); assert.equal(ui.node('create-ram').value, '4096'); assert.equal(calls, 0);

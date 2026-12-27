@@ -17,7 +17,7 @@ import (
 
 func workloadNode(t *testing.T, f *fixture, n protocol.Node, device *http.Client) {
 	t.Helper()
-	topology := &protocol.NodeCapabilities{
+	topology := &protocol.NodeCapabilities{EgressModes: []protocol.EgressMode{protocol.EgressModeCreator, protocol.EgressModeRelay, protocol.EgressModeDisabled},
 		VMLimits:  protocol.VMLimits{MaxVCPUPerVM: 6, MaxMemoryMiBPerVM: 8192, MaxDiskGiBPerVM: 16},
 		TotalVCPU: 12, AllocatableVCPU: 10, TotalMemoryMiB: 32768, AllocatableMemoryMiB: 24576,
 		NUMANodes: 1, VsockSupported: true, L4AllowlistSupported: true, VsockEndpointKeys: []string{"gateway"},
@@ -57,7 +57,7 @@ func TestWP1aNodeCapacityGPUAndNetworkAdmission(t *testing.T) {
 	spec := spec(n.ID, "high-resources")
 	spec.Resources = protocol.Resources{VCPU: 4, MemoryMiB: 4096, DiskGiB: 12}
 	spec.NetworkPolicy = &protocol.NetworkPolicy{
-		L4Allowlist: []protocol.L4Endpoint{{Address: "10.10.0.5", Port: 8443}},
+		EgressMode:  protocol.EgressModeDisabled,
 		PreferVsock: true, VsockForwards: []protocol.VsockForward{{GuestPort: 8443, HostEndpointKey: "gateway"}},
 	}
 	status, raw = f.request(f.client, f.alice, "POST", "/v1/sandboxes", "higher-quota", spec)

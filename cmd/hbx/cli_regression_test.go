@@ -276,7 +276,7 @@ func TestPlacementAdmissionAndManifestArch(t *testing.T) {
 	if err := os.WriteFile(manifest, []byte(`{"id":"dev","arch":"arm64"}`), 0600); err != nil {
 		t.Fatal(err)
 	}
-	if out, _, err := callRemoteCLI(config, []string{"create", "dev", "--environment", manifest, "--no-wait"}, ""); err != nil || !strings.Contains(out, "op-created") {
+	if out, _, err := callRemoteCLI(config, []string{"create", "dev", "--egress", "offline", "--environment", manifest, "--no-wait"}, ""); err != nil || !strings.Contains(out, "op-created") {
 		t.Fatal(out, err)
 	}
 }

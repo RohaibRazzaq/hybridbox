@@ -1,0 +1,75 @@
+# Sandbox egress and managed relay operations
+
+New creates, including snapshot restores, require an explicit network choice. The control default is `--egress-choice enforce`. The temporary compatibility setting `warn` emits a Warning header and an audit event for legacy clients. Existing records and compute agent defaults stay intact. Schema version remains 3.
+
+## Choose an exit
+
+```sh
+hbx daemon --node laptop --name 'My laptop' --derp-map "$DERP_MAP"
+# From a second terminal, with an approved environment on the compute node
+hbx egress nodes --json
+hbx create web --node "$COMPUTE" --egress creator --egress-node laptop
+hbx create build --node "$COMPUTE" --egress offline
+hbx create restored --node "$COMPUTE" --egress offline --from-snapshot "$SNAPSHOT"
+hbx create proxied --node "$COMPUTE" --egress clash --egress-node "$RELAY" --clash-file "$PRIVATE_FILE"
+hbx create reuse --node "$COMPUTE" --egress relay --egress-node "$RELAY" --egress-profile "$PROFILE"
+```
+
+Use an explicit registered daemon ID while it is disconnected. Auto selection requires exactly one connected candidate. A daemon disconnect closes active flows and prevents new grants. The VM can still start. The daemon must advertise `proxy_public_web`. Upgrade control first, then agents, daemons and clients. Deploy console.py and its web assets together.
+
+The console accepts a single proxy URL via a password input. CLI files must be private (0600 on Unix) and hold one http, https, socks5 or socks5h URL with an explicit port. Use HTTPS for password authentication. HTTP Basic and SOCKS5 passwords travel in cleartext to the proxy. Managed relays currently reject these credentials unless control enables `--allow-insecure-proxy-auth`. For a local proxy use `hbx daemon --upstream-file "$PRIVATE_FILE"` along with the usual daemon flags. A local loopback endpoint cannot be used by a managed relay.
+
+The API takes `network_policy.egress_mode` of creator, relay, disabled or host. Creator and relay require `egress_node_id` and use `proxy_public_web: true` for public TCP 80/443. Relay also requires `egress_profile_id`. POST /v1/egress/profiles takes one JSON field named url and returns only id, kind and host_fingerprint. Reuse the same Idempotency-Key for retries. A changed URL with the same key is refused. Never pass URLs in command arguments. The upstream resolver must enforce destination ACLs after DNS resolution.
+
+Only a project owner in `--allow-node-public-egress-projects` can select `--egress host`, and only on agents advertising the configured host proxy. This exception grants no new host route. Leave the whitelist empty by default. Legacy instances keep their policy indefinitely. For a separately approved migration, after both desired and observed state are stopped, run `hbx egress set NAME --creator laptop`. This advances generation and revision. Never migrate a running VM.
+
+## Subscription on the creator
+
+Install mihomo independently. Obtain its SHA256 from a trusted release channel. Run as an unprivileged user with a dedicated account and restricted resources. Linux requires a user systemd manager with memory and task controllers. macOS requires sandbox-exec and uses a Go memory target. Windows supports direct proxy files only.
+
+```sh
+hbx daemon --node laptop --name Laptop --derp-map "$DERP_MAP" \
+  --deny-hosts "$CONSOLE_HOST,$DERP_HOST" \
+  --clash-subscription-file "$SUBSCRIPTION_FILE" \
+  --mihomo "$MIHOMO_ABSOLUTE_PATH" --mihomo-sha256 "$TRUSTED_SHA256"
+```
+
+The private file holds one HTTPS subscription link. Fetch is limited to 443, 15 seconds, three redirects and 2 MiB. Only the first supported TCP node is selected (HTTP, SOCKS5, SS, Trojan, VMess or VLESS with basic settings). Providers, plugins, custom transports and rules are never imported. A new authenticated loopback mixed port and an explicit GLOBAL group restrict the generated configuration to the selected pinned IP. A child exit ends the daemon. Verify the installed version honors the group and authentication before use.
+
+## Dedicated managed relay
+
+1. Enroll a **new, empty** project device using the normal owner-approved node pairing process. Do not use a compute host. Keep its compute agent disabled, allow its lease to expire, and retain the private node.json and mTLS files under the service account. Never copy credentials to compute. Configure control with the existing snapshot storage and `--snapshot-kek-path` and add the device ID to `--managed-relays`. Only approved project node certificates can register this role. First registration refuses nodes with sandbox history.
+2. Use a dedicated Linux UID without capabilities. Resolve every proxy endpoint, verify all answers are public, and exclude local interfaces, infrastructure, management ports and metadata. Pin approved names via /etc/hosts in the relay environment. Replace documentation addresses, ports and UID in [the nft template](../deploy/egress-relay.nft.example). Include only the control endpoint, DERP map and DERP hosts, and approved proxy tuples. Keep this set synchronized with `--relay-endpoints`, which takes only numeric proxy IP:port tuples. New proxy endpoints require administrator approval and firewall provisioning. Never permit general TCP, DNS or UDP access. Load before starting the service and persist through the host firewall manager.
+3. On the dedicated relay, after reviewing the site-specific rules, run the following. Use a service manager that restarts after lease expiry. Monitor device certificate renewal separately.
+
+```sh
+sudo nft -c -f /etc/hbx/relay.nft
+sudo nft -f /etc/hbx/relay.nft
+sudo nft list table inet hbx_egress_relay
+hbx --config "$DEVICE_CONFIG" daemon --managed --node "$RELAY" \
+  --derp-map "$DERP_MAP" --deny-hosts "$CONSOLE_HOST,$DERP_HOST" \
+  --relay-endpoints "$APPROVED_PROXY_TUPLES"
+```
+
+Profiles are envelope-encrypted in objects. Back up all KEK versions with the existing recovery process. A relay fetches material per flow over node mTLS with lease proof and an active project, sandbox, generation and grant binding. Owned key and credential byte buffers are cleared after use. Go runtime, JSON and TLS copies cannot be guaranteed to be erased. Disable body capture, core dumps and swap for these services. Missing keys, expired grants, failed validation and denied upstream connections close the flow.
+
+## Native acceptance on isolated temporary sandboxes
+
+Use only the new names below on each approved Firecracker node. Check capacity first. Do not change forwarding, restart existing services, or clear shared firewall tables.
+
+```sh
+sysctl -n net.ipv4.ip_forward       # on the compute host, expect 0 before and after
+hbx create "$NEW_CREATOR" --node "$COMPUTE" --egress creator --egress-node "$TEST_DAEMON"
+hbx create "$NEW_RELAY" --node "$COMPUTE" --egress clash --egress-node "$RELAY" --clash-file "$PRIVATE_FILE"
+for box in "$NEW_CREATOR" "$NEW_RELAY"; do
+  hbx exec "$box" -- curl -fsS --max-time 10 https://ifconfig.me/ip
+  hbx exec "$box" -- curl -fsS --proxy socks5h://127.0.0.1:3128 https://ifconfig.me/ip
+  hbx exec "$box" -- curl --noproxy '*' --max-time 3 https://1.1.1.1
+  hbx exec "$box" -- git ls-remote https://github.com/git/git.git HEAD
+done
+# Compute host, only for the new VM's helper namespace and table
+sudo ip netns exec "$NEW_NETNS" nft list ruleset
+sudo nft list table inet "sbx_$NEW_TABLE_SUFFIX"
+```
+
+Both proxy calls must return the independently measured creator or upstream exit IP. Direct access must fail. Expect a management SSH rule and no masquerade in either table. For the cutoff test, start a continuous download from a controlled HTTPS test endpoint via the new sandbox. Record timestamps with synchronized clocks at the client and test daemon. Stop only this dedicated test daemon, then repeat by revoking the test grant. Require the active connection to close within one second and new requests to fail. Repeat with the test relay upstream disconnected and check egress counters. Delete only the new temporary sandboxes after recording evidence. Transparent interception and UDP are out of scope.

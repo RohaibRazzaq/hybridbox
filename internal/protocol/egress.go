@@ -17,6 +17,10 @@ const (
 	EgressModeCreator  EgressMode = "creator"
 )
 
+const EgressModeRelay EgressMode = "relay"
+
+func (m EgressMode) Tunnel() bool { return m == EgressModeCreator || m == EgressModeRelay }
+
 type NodeRole string
 
 const (
@@ -34,7 +38,7 @@ type EgressTunnelStatus struct {
 }
 
 func (s EgressTunnelStatus) Validate() error {
-	if s.Mode != "" && s.Mode != EgressModeHost && s.Mode != EgressModeCreator && s.Mode != EgressModeDisabled {
+	if s.Mode != "" && s.Mode != EgressModeHost && !s.Mode.Tunnel() && s.Mode != EgressModeDisabled {
 		return errors.New("invalid tunnel mode")
 	}
 	switch s.State {
@@ -43,7 +47,7 @@ func (s EgressTunnelStatus) Validate() error {
 		return errors.New("invalid tunnel state")
 	}
 	switch s.ProxyKind {
-	case "", "direct", "http", "https", "socks5":
+	case "", "managed", "direct", "http", "https", "socks5":
 	default:
 		return errors.New("invalid proxy kind")
 	}

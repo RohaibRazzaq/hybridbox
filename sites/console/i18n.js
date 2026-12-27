@@ -164,6 +164,16 @@ const hbxWords = {
   'metric.allocated': ['/ {size} GiB 已分配', '/ {size} GiB in use'],
 
   // create and resize
+  'create.egress.example': ['例如 https://proxy.example:443', 'Example https://proxy.example:443'],
+  'create.egress.title': ['网络出口', 'Network egress'],
+  'create.egress.creator': ['我的 hbx daemon', 'My hbx daemon'],
+  'create.egress.setup': ['在本机登录并保持 daemon 运行。使用本机代理可加 --upstream-file PATH，订阅可加 --clash-subscription-file PATH。', 'Sign in locally and keep the daemon running. Add --upstream-file PATH for a proxy or --clash-subscription-file PATH for a subscription.'],
+  'create.egress.clash': ['Clash 代理地址', 'Clash proxy URL'],
+  'create.egress.warning': ['通过平台中继连接公网代理。仅 HTTPS 加密认证信息，HTTP 和 SOCKS5(h) 会明文传输口令。订阅仅限本机 daemon。', 'The managed relay connects to a public proxy. Only HTTPS encrypts authentication. HTTP and SOCKS5(h) send passwords in cleartext. Subscriptions require a local daemon.'],
+  'create.egress.unavailable': ['当前项目暂无在线中继', 'No relay online in this project'],
+  'create.egress.offline': ['离线（无公网）', 'Offline (no Internet)'],
+  'create.egress.legacy': ['旧版 · 计算节点出口（建议迁移）', 'Legacy compute exit · migration recommended'],
+  'create.egress.none': ['未找到可用的 daemon', 'No eligible daemon found'],
   'create.open': ['创建实例', 'Create sandbox'],
   'create.title': ['创建实例', 'Create sandbox'],
   'create.close': ['关闭创建窗口', 'Close'],

@@ -67,7 +67,7 @@ func TestEgressPolicyRequiresPrivateKnownConfiguration(t *testing.T) {
 func TestEgressEnvironmentDoesNotMutateCaller(t *testing.T) {
 	in := map[string]string{"OTHER": "keep", "https_proxy": ""}
 	got := egressEnvironment(in)
-	if got["http_proxy"] != guestProxyURL || got["https_proxy"] != "" || got["OTHER"] != "keep" || len(in) != 2 {
+	if got["ALL_PROXY"] != "socks5h://127.0.0.1:3128" || got["NODE_USE_ENV_PROXY"] != "1" || got["http_proxy"] != guestProxyURL || got["https_proxy"] != "" || got["OTHER"] != "keep" || len(in) != 2 {
 		t.Fatal("incorrect proxy defaults")
 	}
 }

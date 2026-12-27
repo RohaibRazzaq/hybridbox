@@ -171,7 +171,7 @@ func TestSmartCreateInspectAndWait(t *testing.T) {
 			http.NotFound(w, r)
 		}
 	})
-	for _, args := range []string{"create --json", "create named --env-id sha256:abc --no-wait", "start dev --wait=false", "stop box --no-wait", "rm dev -y --no-wait"} {
+	for _, args := range []string{"create --egress offline --json", "create named --egress offline --env-id sha256:abc --no-wait", "start dev --wait=false", "stop box --no-wait", "rm dev -y --no-wait"} {
 		if _, _, err := callRemoteCLI(cfg, strings.Fields(args), ""); err != nil {
 			t.Fatal(args, err)
 		}

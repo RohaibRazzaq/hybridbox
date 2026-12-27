@@ -293,3 +293,16 @@ func TestCloseJoinsWorkspacePreflight(t *testing.T) {
 		t.Fatal("unjoined preflight", err)
 	}
 }
+
+func TestTunnelEligible(t *testing.T) {
+	b := fixture(t).target()
+	b.NetworkPolicy = &protocol.NetworkPolicy{EgressMode: protocol.EgressModeCreator, EgressNodeID: "creator", ProxyPublicWeb: true}
+	if !Eligible(b) {
+		t.Fatal("creator must retain offline hardware")
+	}
+	b.NetworkPolicy.EgressMode = protocol.EgressModeRelay
+	b.NetworkPolicy.EgressProfileID = "egp-sample"
+	if !Eligible(b) {
+		t.Fatal("relay must retain offline hardware")
+	}
+}

@@ -56,6 +56,7 @@ func (v VMLimits) Intersect(other VMLimits) VMLimits {
 }
 
 type NodeCapabilities struct {
+	EgressModes []EgressMode `json:"egress_modes,omitempty"`
 	VMLimits
 	TotalVCPU            int                   `json:"total_vcpu"`
 	AllocatableVCPU      int                   `json:"allocatable_vcpu"`
@@ -132,6 +133,8 @@ func IsBlockedGuestPort(port int, policy *NetworkPolicy) bool {
 }
 
 type NetworkPolicy struct {
+	ProxyPublicWeb      bool           `json:"proxy_public_web,omitempty"`
+	EgressProfileID     string         `json:"egress_profile_id,omitempty"`
 	EgressMode          EgressMode     `json:"egress_mode,omitempty"`
 	EgressNodeID        string         `json:"egress_node_id,omitempty"`
 	AllowPublicInternet bool           `json:"allow_public_internet"`
@@ -152,8 +155,18 @@ type VsockForward struct {
 }
 
 func (p NetworkPolicy) Validate() error {
+	if p.EgressMode == EgressModeRelay {
+		if !ValidID(p.EgressProfileID) || !strings.HasPrefix(p.EgressProfileID, "egp-") || p.AllowPublicInternet || len(p.L4Allowlist) > 0 {
+			return fmt.Errorf("relay requires an isolated profile")
+		}
+	} else if p.EgressProfileID != "" {
+		return fmt.Errorf("profile requires relay")
+	}
+	if p.ProxyPublicWeb && !p.EgressMode.Tunnel() {
+		return fmt.Errorf("proxy_public_web requires creator or relay")
+	}
 	switch p.EgressMode {
-	case EgressModeCreator:
+	case EgressModeCreator, EgressModeRelay:
 		if !ValidID(p.EgressNodeID) {
 			return fmt.Errorf("creator egress requires a valid node ID")
 		}

@@ -47,6 +47,10 @@ func (a *app) control(ctx context.Context, args []string) error {
 	caCN := fs.String("workload-ca-cn", "", "workload CA common name (default Hybridbox workload CA)")
 	urnPrefix := fs.String("workload-urn-prefix", "", "binding URN prefix (default urn:hybridbox:workload:)")
 	keyPrefix := fs.String("workload-key-prefix", "", "key derivation prefix (default hybridbox/workload/v1/); keep stable for existing state")
+	choice := fs.String("egress-choice", "enforce", "warn or enforce explicit sandbox egress")
+	hosts := fs.String("allow-node-public-egress-projects", "", "comma-separated projects permitting owner host proxy")
+	relays := fs.String("managed-relays", "", "dedicated project node IDs permitted to act as relays")
+	insecure := fs.Bool("allow-insecure-proxy-auth", false, "allow unencrypted upstream authentication")
 	lab := fs.Bool("trusted-lab", false, "permit explicit trusted-lab experiments")
 	remoteProvider := fs.String("remote-provider", "", "registered remote compute provider (disabled by default)")
 	if e := parse(fs, args[1:]); e != nil {
@@ -150,7 +154,7 @@ func (a *app) control(ctx context.Context, args []string) error {
 	if e != nil {
 		return e
 	}
-	cfg := control.Config{Version: version, StateDir: *state, Issuer: *issuer, ClientID: *clientID, Project: *project, Members: roles, TrustedLab: *lab, OIDCConnectAddress: *connectAddress,
+	cfg := control.Config{EgressChoice: *choice, AllowNodePublicEgressProjects: strings.Split(*hosts, ","), ManagedRelays: strings.Split(*relays, ","), AllowInsecureProxyAuth: *insecure, Version: version, StateDir: *state, Issuer: *issuer, ClientID: *clientID, Project: *project, Members: roles, TrustedLab: *lab, OIDCConnectAddress: *connectAddress,
 		WorkloadTTLSeconds: *workloadTTL, WorkloadTrustDomain: *trustDomain, WorkloadCACN: *caCN,
 		WorkloadURNPrefix: *urnPrefix, WorkloadKeyPrefix: *keyPrefix}
 	if e = m1(&cfg); e != nil {

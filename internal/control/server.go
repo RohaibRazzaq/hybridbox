@@ -31,6 +31,10 @@ import (
 )
 
 type Config struct {
+	EgressChoice                                                                      string   `json:"egress_choice"`
+	AllowNodePublicEgressProjects                                                     []string `json:"allow_node_public_egress_projects"`
+	ManagedRelays                                                                     []string `json:"managed_relays"`
+	AllowInsecureProxyAuth                                                            bool     `json:"allow_insecure_proxy_auth"`
 	RegistrationRPS, RegistrationSubjectRPS, SandboxCreateRPS                         float64
 	RegistrationBurst, RegistrationSubjectBurst, SandboxCreateBurst                   int
 	MaxOpenRegistrations, MaxInflightSandboxCreates, MaxInflightSandboxCreatesPerUser int
@@ -195,6 +199,12 @@ func New(cfg Config) (*Server, error) {
 // recovery requires an already initialized database; it may not adopt an empty
 // database after a connection outage. No failed request is passed to this path.
 func newServer(parent context.Context, cfg Config, recovery bool) (*Server, error) {
+	if cfg.EgressChoice == "" {
+		cfg.EgressChoice = "enforce"
+	}
+	if cfg.EgressChoice != "warn" && cfg.EgressChoice != "enforce" {
+		return nil, errors.New("invalid egress_choice")
+	}
 	if err := parent.Err(); err != nil {
 		return nil, err
 	}

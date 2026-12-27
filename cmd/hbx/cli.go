@@ -61,7 +61,7 @@ func takesCommandValue(name string, rest []string) bool {
 	}
 	switch strings.TrimLeft(name, "-") {
 	case "h", "help", "all", "all-users", "allow-trusted-lab", "check", "destroy-workdisk", "dev", "dry-run",
-		"force", "foreground", "no-browser", "no-wait", "pty", "stdin", "token-stdin",
+		"managed", "allow-insecure-proxy-auth", "force", "foreground", "no-browser", "no-wait", "pty", "stdin", "token-stdin",
 		"refresh-host-key", "remove", "trusted-lab", "unlimited-vms", "writable", "write", "y", "yes":
 		return false
 	case "wait":

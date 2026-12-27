@@ -6,6 +6,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+- Require an explicit exit on sandbox creation and restore. Add tunnel-only public web access on Firecracker, managed relay profiles, local subscriptions, SOCKS5 CONNECT and stopped-instance migration. See [egress setup](docs/egress-choice.md).
+
 ## [0.2.0] — 2026-12-27
 
 Released on 2026-12-27 (superseding `v0.1.0`). Adds the hosted Beta console, `hbx port-forward`, `hbx mcp`, isolated preview origins, multi-tab bilingual console, and the same-domain bilingual documentation built since `v0.1.0`.

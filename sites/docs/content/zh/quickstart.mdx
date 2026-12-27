@@ -77,7 +77,7 @@ hbx --config .hbx/client.json --json list
 在带 KVM 的 Linux 机器或 Apple Silicon Mac 上把它登记为节点（见[节点纳管与运行时](/zh/docs/guides/nodes/)）。首先创建沙箱并在其中执行命令：
 
 ```sh
-hbx create dev-box --node NODE --runtime linux-firecracker \
+hbx create dev-box --egress offline --node NODE --runtime linux-firecracker \
   --environment /absolute/path/env.json --cpu 2 --memory 2048 --disk 4 --wait
 hbx exec dev-box -- uname -a
 hbx exec dev-box --stdin -- tar xf - -C /workspace < project.tar

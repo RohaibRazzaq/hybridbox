@@ -14,14 +14,17 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
 
-// Upstream lives only on the creator. There is deliberately no serializable
+// Upstream lives only at the proxy executor. There is deliberately no serializable
 // URL or credentials field, and parsing and handshake errors are opaque.
 type Upstream struct {
 	kind, address, host string
-	auth                *url.Userinfo
+	mu                  sync.RWMutex
+	user, pass          []byte
+	closed              bool
 }
 
 func (u *Upstream) Kind() string {
@@ -62,10 +65,33 @@ func ParseUpstream(raw string) (*Upstream, error) {
 			return nil, errInvalidProxy
 		}
 	}
-	return &Upstream{kind: kind, address: net.JoinHostPort(host, port), host: host, auth: v.User}, nil
+	u := &Upstream{kind: kind, address: net.JoinHostPort(host, port), host: host}
+	if v.User != nil {
+		pass, _ := v.User.Password()
+		u.user = []byte(v.User.Username())
+		u.pass = []byte(pass)
+	}
+	return u, nil
 }
 
+// Clear revokes reuse and erases the owned credential buffers. Pending
+// handshakes stop with their stream context before releasing the read lock.
+func (u *Upstream) Clear() {
+	if u == nil {
+		return
+	}
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	u.closed = true
+	clear(u.user)
+	clear(u.pass)
+}
 func (u *Upstream) dial(ctx context.Context, d Dialer, host, port string) (net.Conn, error) {
+	u.mu.RLock()
+	defer u.mu.RUnlock()
+	if u.closed {
+		return nil, errDialFailed
+	}
 	raw, err := d.DialContext(ctx, "tcp", u.address)
 	if err != nil {
 		return nil, errDialFailed
@@ -110,9 +136,10 @@ func (c *bufferedConn) Read(b []byte) (int, error) { return c.reader.Read(b) }
 
 func (u *Upstream) connect(c net.Conn, target string) (net.Conn, error) {
 	req := &http.Request{Method: http.MethodConnect, URL: &url.URL{Opaque: target}, Host: target, Header: make(http.Header)}
-	if u.auth != nil {
-		p, _ := u.auth.Password()
-		req.Header.Set("Proxy-Authorization", "Basic "+base64.StdEncoding.EncodeToString([]byte(u.auth.Username()+":"+p)))
+	if u.user != nil {
+		raw := append(append(append([]byte{}, u.user...), ':'), u.pass...)
+		defer clear(raw)
+		req.Header.Set("Proxy-Authorization", "Basic "+base64.StdEncoding.EncodeToString(raw))
 	}
 	if req.Write(c) != nil {
 		return nil, errDialFailed
@@ -131,7 +158,7 @@ func (u *Upstream) socks(c net.Conn, host, port string) error {
 	// Advertise exactly one method. A configured password must never be
 	// silently downgraded to anonymous access.
 	method := byte(0)
-	if u.auth != nil {
+	if u.user != nil {
 		method = 2
 	}
 	exchange := func(request []byte, version, result byte) bool {
@@ -145,12 +172,13 @@ func (u *Upstream) socks(c net.Conn, host, port string) error {
 	if !exchange([]byte{5, 1, method}, 5, method) {
 		return errDialFailed
 	}
-	if u.auth != nil {
-		user := u.auth.Username()
-		pass, _ := u.auth.Password()
+	if u.user != nil {
+		user, pass := u.user, u.pass
 		auth := append([]byte{1, byte(len(user))}, user...)
 		auth = append(auth, byte(len(pass)))
-		if !exchange(append(auth, pass...), 1, 0) {
+		auth = append(auth, pass...)
+		defer clear(auth)
+		if !exchange(auth, 1, 0) {
 			return errDialFailed
 		}
 	}

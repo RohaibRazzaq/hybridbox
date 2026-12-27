@@ -57,9 +57,9 @@ Each sandbox is placed on a node you name. The runtime must match the node: `lin
 
 ```sh
 hbx nodes
-hbx create agent-linux --node linux-01 --runtime linux-firecracker \
+hbx create agent-linux --egress offline --node linux-01 --runtime linux-firecracker \
   --environment /absolute/path/env-linux.json --cpu 2 --memory 2048 --disk 4 --wait
-hbx create agent-mac --node mac-mini --runtime mac-vz \
+hbx create agent-mac --egress offline --node mac-mini --runtime mac-vz \
   --environment /absolute/path/env-mac.json --cpu 2 --memory 2048 --disk 4 --wait
 hbx exec agent-linux -- uname -m
 hbx exec agent-mac -- uname -m
@@ -90,7 +90,7 @@ Type A snapshots store an encrypted, canonical copy of the files in `/workspace`
 ```sh
 hbx snapshot create agent-linux --name before-refactor --wait
 hbx snapshot list --json
-hbx create agent-mac-2 --node mac-mini --runtime mac-vz \
+hbx create agent-mac-2 --egress offline --node mac-mini --runtime mac-vz \
   --environment /absolute/path/env-mac.json --from-snapshot SNAPSHOT_ID --wait
 ```
 

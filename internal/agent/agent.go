@@ -154,7 +154,14 @@ func Run(parent context.Context, c Config) (returnErr error) {
 	}
 	for _, r := range a.runtimes {
 		ctx, cancel := context.WithTimeout(parent, 15*time.Second)
-		a.capabilities = append(a.capabilities, r.Probe(ctx))
+		capability := r.Probe(ctx)
+		if t := capability.Topology; t != nil && capability.NetworkIsolation && (capability.Runtime == "linux-firecracker" || capability.Runtime == "mac-vz") {
+			t.EgressModes = []protocol.EgressMode{protocol.EgressModeCreator, protocol.EgressModeRelay, protocol.EgressModeDisabled}
+			if a.cfg.EgressPolicy != nil {
+				t.EgressModes = append(t.EgressModes, protocol.EgressModeHost)
+			}
+		}
+		a.capabilities = append(a.capabilities, capability)
 		cancel()
 	}
 	storageContext, storageCancel := context.WithCancel(context.Background())
