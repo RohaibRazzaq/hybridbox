@@ -37,7 +37,7 @@ func prepareOnboarding(t *testing.T, s *Server) onboarding.Bootstrap {
 	}
 	artifact := []byte("test artifact")
 	sum := sha256.Sum256(artifact)
-	release := onboarding.Release{Version: "test-v1", OS: "darwin", Arch: "arm64", Artifacts: []onboarding.Artifact{{Name: "hbx", URL: s.cfg.PublicOrigin + "/downloads/hbx-darwin-arm64", SHA256: hex.EncodeToString(sum[:]), Size: int64(len(artifact)), Format: "file"}}}
+	release := onboarding.Release{RelayRegion: json.RawMessage(testDERPRegion), Version: "test-v1", OS: "darwin", Arch: "arm64", Artifacts: []onboarding.Artifact{{Name: "hbx", URL: s.cfg.PublicOrigin + "/downloads/hbx-darwin-arm64", SHA256: hex.EncodeToString(sum[:]), Size: int64(len(artifact)), Format: "file"}}}
 	payload, _ := json.Marshal(release)
 	ca, err := os.ReadFile(s.cfg.ControlCAFile)
 	if err != nil {
@@ -526,5 +526,49 @@ func TestDownloadStalledReaderTimesOut(t *testing.T) {
 	n, err := io.Copy(io.Discard, conn)
 	if err != nil || n == 0 || n >= 8<<20 {
 		t.Fatalf("expected a closed, incomplete response: %d, %v", n, err)
+	}
+}
+
+const testDERPRegion = `{"RegionID":901,"RegionName":"internal label","Nodes":[{"Name":"private label","RegionID":901,"HostName":"relay.example.com","DERPPort":9443,"STUNPort":3478,"IPv4":"10.0.0.1","Extra":"private material"}]}`
+
+func TestPublicDERPMap(t *testing.T) {
+	f := setup(t)
+	prepareOnboarding(t, f.s)
+	if w := onboardingRequest(f.s, "GET", derpMapPath, "", nil, ""); w.Code != 404 {
+		t.Fatal("must opt in", w.Code)
+	}
+	f.s.cfg.PublicDERPHost = "relay.example.com"
+	var err error
+	f.s.onboarding, err = loadOnboarding(f.s.cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	w := onboardingRequest(f.s, "GET", derpMapPath, "", nil, "")
+	const want = `{"Regions":{"901":{"Nodes":[{"DERPPort":9443,"HostName":"relay.example.com","Name":"sbx-edge","RegionID":901,"STUNPort":3478}],"RegionCode":"sbx-edge","RegionID":901,"RegionName":"Hybridbox"}}}`
+	if w.Code != 200 || w.Header().Get("Content-Type") != "application/json" || w.Body.String() != want {
+		t.Fatal("unexpected map response", w.Code)
+	}
+	for _, tc := range []struct {
+		method, path string
+		code         int
+	}{{"HEAD", derpMapPath, 200}, {"POST", derpMapPath, 405}, {"GET", derpMapPath + "?file=key", 400}, {"GET", "/api/node-onboarding/%64erpmap.json", 400}} {
+		w := onboardingRequest(f.s, tc.method, tc.path, "", nil, "")
+		if w.Code != tc.code || tc.method == "HEAD" && w.Body.Len() != 0 {
+			t.Fatal(tc, w.Code)
+		}
+	}
+	for _, host := range []string{"localhost", "relay.internal", "127.0.0.1", "10.0.0.1", "user@relay.example.com", "relay.example.com:443", "com"} {
+		if _, err := publicDERPMap(host, []byte(strings.ReplaceAll(testDERPRegion, "relay.example.com", host))); err == nil {
+			t.Fatal(host)
+		}
+	}
+	for _, extra := range []string{`"ForceHTTP":true`, `"InsecureForTests":true`, `"STUNOnly":true`, `"CertName":"other.example.com"`, `"DERPPort":99999`} {
+		if _, err := publicDERPMap("relay.example.com", []byte(strings.Replace(testDERPRegion, `"DERPPort":9443`, extra, 1))); err == nil {
+			t.Fatal(extra)
+		}
+	}
+	f.s.cfg.PublicDERPHost = "other.example.com"
+	if _, err := loadOnboarding(f.s.cfg); err == nil {
+		t.Fatal("host mismatch")
 	}
 }

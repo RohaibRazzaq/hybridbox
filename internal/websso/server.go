@@ -39,6 +39,7 @@ const maxTransactions = 256
 const maxSessions = 256
 
 type Config struct {
+	PublicDERPHost          string `json:"public_derp_host,omitempty"`
 	AuthProviderName        string `json:"auth_provider_name,omitempty"`
 	OnboardingBootstrapFile string `json:"onboarding_bootstrap_file,omitempty"`
 	OnboardingReleaseDir    string `json:"onboarding_release_dir,omitempty"`

@@ -62,7 +62,7 @@ func privateRegularRead(path string, limit int64) ([]byte, error) {
 }
 
 func loadOnboarding(c Config) (*onboardingFiles, error) {
-	if c.OnboardingBootstrapFile == "" && c.OnboardingReleaseDir == "" {
+	if c.PublicDERPHost == "" && c.OnboardingBootstrapFile == "" && c.OnboardingReleaseDir == "" {
 		return nil, nil
 	}
 	if c.OnboardingBootstrapFile == "" || c.OnboardingReleaseDir == "" {
@@ -141,6 +141,13 @@ func loadOnboarding(c Config) (*onboardingFiles, error) {
 		files:     map[string]downloadSpec{"install.sh": {size: 1 << 20}},
 		targets:   map[string][]byte{},
 		manifests: map[string][]byte{},
+	}
+	if c.PublicDERPHost != "" {
+		data, err := publicDERPMap(c.PublicDERPHost, primary.RelayRegion)
+		if err != nil {
+			return nil, err
+		}
+		out.manifests[derpMapPath] = data
 	}
 	for k, v := range all {
 		release := primary
@@ -240,7 +247,7 @@ func (s *Server) publicOnboarding(w http.ResponseWriter, r *http.Request) bool {
 		fail(w, 503, "节点安装服务尚未配置，请联系部署管理员")
 		return true
 	}
-	if path == onboarding.BootstrapPath || strings.HasPrefix(path, "/downloads/") {
+	if path == derpMapPath || path == onboarding.BootstrapPath || strings.HasPrefix(path, "/downloads/") {
 		if r.Method != http.MethodGet && r.Method != http.MethodHead {
 			fail(w, 405, "GET required")
 			return true
@@ -261,6 +268,10 @@ func (s *Server) publicOnboarding(w http.ResponseWriter, r *http.Request) bool {
 			if r.Method == http.MethodGet {
 				_, _ = w.Write(body)
 			}
+			return true
+		}
+		if path == derpMapPath {
+			fail(w, 404, "public relay map not configured")
 			return true
 		}
 		s.serveOnboardingDownload(w, r)
