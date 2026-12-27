@@ -151,7 +151,8 @@ for (const [runtime, arch] of [['linux-firecracker', 'amd64'], ['linux-firecrack
     await ui.pollNodePair();
     assert.deepEqual(probes, [2]); assert.equal(ui.nodePair.probeError, '');
     assert.equal(drawer().disabled, false); assert.equal(ui.node('node-pair-create').disabled, false);
-    ui.openCreate(node.id); assert.equal(ui.node('create-submit').disabled, false);
+    ui.openCreate(node.id); assert.equal(ui.node('create-submit').disabled, true);
+    ui.node('exit-offline').checked = true; ui.node('exit-offline').events.get('change')(); assert.equal(ui.node('create-submit').disabled, false);
     ui.app.data.nodes.push(linuxNode(arch, {id: 'another'}));
     node.lease_epoch++;
     await ui.node('create-form').events.get('submit')({preventDefault() {}});
@@ -4053,4 +4054,30 @@ test('R1 P2-2: same-generation stop drops late preview-ticket & openWindow respo
   assert.equal(tab.frame.hidden, true);
   assert.equal(tab.frame.src, 'about:blank');
   assert.equal(openedWindows.length, 0, 'late openPreviewNewWindow response must not call window.open');
+});
+
+test('Clash creates with an opaque profile and keeps credentials out of browser storage', async () => {
+  const ui = load({crypto: {randomUUID: () => 'request-one'}}); onboardingOwner(ui);
+  const node = linuxNode('amd64');
+  ui.app.data = {nodes: [node], sandboxes: [], storage: [], operations: []};
+  const secret = 'https://user:synthetic@proxy.example:443';
+  let submitted;
+  ui.setAPI(async (path, body) => {
+    if (path === '/api/egress/nodes') return [{node_id: 'exit', features: ['proxy_public_web'], status: {mode: 'relay', state: 'connected'}}];
+    if (path === '/api/egress/profiles') { assert.equal(body.url, secret); return {id: 'egp-example'}; }
+    if (path === '/api/sandboxes') { submitted = body; throw Error('rejected'); }
+    throw Error(path);
+  });
+  ui.openCreate(node.id); await new Promise(resolve => setImmediate(resolve));
+  assert.equal(ui.node('create-submit').disabled, true);
+  ui.node('vm-name').value = 'testing';
+  ui.node('exit-relay').checked = true;
+  ui.node('exit-url').value = secret;
+  ui.node('exit-url').events.get('input')();
+  assert.equal(ui.node('create-submit').disabled, false);
+  await ui.node('create-form').events.get('submit')({preventDefault() {}});
+  assert.equal(submitted.egress.profile_id, 'egp-example');
+  assert.equal(submitted.egress.node_id, 'exit');
+  assert.equal(ui.node('exit-url').value, '');
+  assert.doesNotMatch(JSON.stringify([submitted, ui.app.createFingerprint, [...ui.stored]]), /synthetic/);
 });

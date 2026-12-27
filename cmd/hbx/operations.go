@@ -88,6 +88,10 @@ func (a *app) list(ctx context.Context, kind string, args []string) error {
 }
 func (a *app) create(ctx context.Context, args []string) error {
 	fs := a.flags("create")
+	mode := fs.String("egress", "", "creator, clash, relay, offline or administrator host")
+	exitNode := fs.String("egress-node", "", "daemon ID or auto")
+	file := fs.String("clash-file", "", "private 0600 file with one proxy URL")
+	profile := fs.String("egress-profile", "", "sealed relay profile ID")
 	var fromSnapshot string
 	fs.Func("from-snapshot", "restore the workspace from a snapshot ID", func(id string) error {
 		if !protocol.ValidID(id) {
@@ -114,6 +118,9 @@ func (a *app) create(ctx context.Context, args []string) error {
 	}
 	if fs.NArg() > 1 || fs.NArg() == 1 && !protocol.ValidID(fs.Arg(0)) || *environment != "" && *envID != "" || wait.timeout <= 0 || *cpu < 1 || *memory < 256 || *disk < 1 {
 		return usageError("create [NAME] [--env-id ID | --environment FILE] requires a valid name, resources and positive timeout")
+	}
+	if *mode == "" {
+		return usageError("choose --egress creator (hbx daemon), clash (proxy URL), relay or offline")
 	}
 	name := fs.Arg(0)
 	if name == "" {
@@ -158,6 +165,11 @@ func (a *app) create(ctx context.Context, args []string) error {
 	if *idem == "" {
 		*idem = protocol.NewID("request")
 	}
+	policy, e := a.choice(ctx, c, *mode, *exitNode, *file, *profile, *idem)
+	if e != nil {
+		return e
+	}
+	b.NetworkPolicy = policy
 	var op protocol.Operation
 	if e = c.Do(ctx, "POST", "/v1/sandboxes", b, &op, *idem); e != nil {
 		return fmt.Errorf("create request %s: %w", *idem, e)

@@ -1107,7 +1107,8 @@ func TestAgentEndToEndRealControlRevocationClosesActiveStreamUnder1s(t *testing.
 	// 4. Create sandbox, mark it running+ready via real report, share with bob ("use").
 	var op protocol.Operation
 	if err := aliceClient.Do(ctx, "POST", "/v1/sandboxes", protocol.Sandbox{
-		Name: "e2e-pf-vm", NodeID: enrolled.Node.ID, Runtime: "mac-vz",
+		NetworkPolicy: &protocol.NetworkPolicy{EgressMode: protocol.EgressModeDisabled},
+		Name:          "e2e-pf-vm", NodeID: enrolled.Node.ID, Runtime: "mac-vz",
 		Environment: protocol.Environment{ID: "dev", Arch: "arm64", Image: "img", ImageSHA256: strings.Repeat("a", 64)},
 		Resources:   protocol.Resources{VCPU: 2, MemoryMiB: 2048, DiskGiB: 4},
 	}, &op, "e2e-create"); err != nil {

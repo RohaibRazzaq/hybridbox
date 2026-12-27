@@ -142,6 +142,10 @@ class APIError(Exception):
 
 
 SIZING_ERRORS = {
+    'egress_denied': '出口不可用，请检查节点和代理配置权限。',
+    'egress_mode_unavailable': '请升级计算节点 Agent 或选择离线。',
+    'egress_daemon_outdated': '请升级出口设备上的 hbx daemon。',
+    'egress_choice_required': '请选择网络出口。',
     'invalid_resources': 'CPU 或内存规格无效。内存至少为 512 MiB，按 256 MiB 递增。',
     'resource_sizing_unavailable': '该节点尚未支持自定义规格。请升级节点 Agent，Linux 节点还需升级 Host Helper。',
     'capacity_unavailable': '节点未上报最新容量，请等待节点就绪后重试。',
@@ -618,8 +622,36 @@ class Console:
         save(path, recipe)
         return path
 
+    def egress_profile(self, body):
+        object_body(body, ('url',))
+        url = body.get('url')
+        if not isinstance(url, str) or not 1 <= len(url.encode()) <= 4096 or not re.fullmatch(r'(?:https?|socks5h?)://[^/?#\s]+', url):
+            raise APIError(400, 'invalid_proxy', '请输入标准代理地址。订阅请使用本机 daemon。')
+        try:
+            profile = self.lab().cli('egress', 'profile', '--stdin', stdin=url)
+        except RuntimeError:
+            raise APIError(400, 'invalid_proxy', '代理地址不可用，请检查协议和中继配置') from None
+        return {'id': profile['id']}
+
     def create(self, body):
-        object_body(body, ('name', 'node_id', 'request_id', 'vcpu', 'memory_mib'))
+        object_body(body, ('name', 'node_id', 'request_id', 'vcpu', 'memory_mib', 'egress'))
+        choice = body.get('egress')
+        if not isinstance(choice, dict) or choice.get('mode') not in ('creator', 'relay', 'offline'):
+            raise APIError(400, 'egress_choice_required', '请选择网络出口')
+        mode = choice['mode']
+        flags = ['--egress', mode]
+        fields = ['mode']
+        if mode != 'offline':
+            fields.append('node_id')
+            if not isinstance(choice.get('node_id'), str) or not ID.fullmatch(choice['node_id']):
+                raise APIError(400, 'invalid_egress', '请选择出口节点')
+            flags.extend(['--egress-node', choice['node_id']])
+        if mode == 'relay':
+            fields.append('profile_id')
+            if not isinstance(choice.get('profile_id'), str) or not ID.fullmatch(choice['profile_id']) or not choice['profile_id'].startswith('egp-'):
+                raise APIError(400, 'invalid_egress', '缺少代理配置')
+            flags.extend(['--egress-profile', choice['profile_id']])
+        object_body(choice, fields)
         cpu, memory = vm_sizing(body, defaults=True)
         name, node = body.get('name'), body.get('node_id')
         if not isinstance(name, str) or not ID.fullmatch(name) or not isinstance(node, str) or not ID.fullmatch(node):
@@ -634,6 +666,7 @@ class Console:
             for op in operations:
                 if self.operation_key(op) == scope:
                     if (not intent or intent.get('name') != name or intent.get('node') != node or
+                            intent.get('egress', choice) != choice or
                             (intent.get('vcpu', 2), intent.get('memory_mib', 2048)) != (cpu, memory)):
                         raise APIError(409, 'idempotency_conflict', '该请求 ID 已用于其他操作')
                     return op
@@ -659,12 +692,12 @@ class Console:
                     raise APIError(409, 'environment_unavailable', '本机镜像与目标节点运行时不匹配')
                 self.capacity(lab, operations, new_disk=True)
                 environment = lab.path / 'environment.json'
-            intent = {'actor': self.request_actor(), 'name': name, 'node': node, 'idempotency_key': key,
+            intent = {'actor': self.request_actor(), 'egress': choice, 'name': name, 'node': node, 'idempotency_key': key,
                       'vcpu': cpu, 'memory_mib': memory}
             lab.data.setdefault('create_intents', []).append(intent)
             lab.persist()  # Before POST; a lost response must not orphan compute.
             try:
-                op = lab.cli('create', name, '--no-wait', '--node', node, '--runtime', capability['runtime'],
+                op = lab.cli('create', name, *flags, '--no-wait', '--node', node, '--runtime', capability['runtime'],
                              '--environment', str(environment), '--cpu', str(cpu),
                              '--memory', str(memory), '--disk', '1', '--idempotency-key', key)
             except (APIError, RuntimeError) as error:
@@ -989,6 +1022,8 @@ class Handler(BaseHTTPRequestHandler):
             if not post:
                 if path == '/api/session':
                     return self.respond(200, {'csrf': c.csrf, 'preview_enabled': False, **({'user': c.user, 'mode': 'sso'} if sso else {})})
+                if path == '/api/egress/nodes':
+                    return self.respond(200, c.lab().cli('egress', 'nodes') or [])
                 if path == '/api/state':
                     return self.respond(200, c.snapshot())
                 if path == '/api/admin/limits':
@@ -1012,6 +1047,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self.respond(200, c.shares(sharing_route[1], body, revoke=bool(sharing_route[2])))
             if path == '/api/admin/limits':
                 return self.respond(200, c.admin_limits(body))
+            if path == '/api/egress/profiles':
+                return self.respond(201, c.egress_profile(body))
             if path == '/api/sandboxes':
                 return self.respond(202, c.create(body))
             terminal_route = re.fullmatch(r'/api/terminals/(term-[a-f0-9]{32})/(input|resize|close)', path)

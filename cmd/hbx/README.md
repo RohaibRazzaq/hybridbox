@@ -8,7 +8,7 @@ Run `hbx login` to sign in with PKCE. Control selection follows `--url`, `HBX_UR
 
 Global flags work before and after the command until `--`. Use `--json` or `-o json` in scripts. Piped inspection commands automatically emit JSON unless you use `-o text` or `HBX_NO_AUTO_JSON=1`. CLI errors go to stderr as an `error` object in JSON mode. Exit codes are 1 for runtime failure, 2 for usage, 3 for authentication or authorization, 4 for missing resources, 5 for conflict or quota, and 75 for transient failures. Guest exits pass through. JSON command output never includes saved login tokens or transport addresses; `node enrollment create` intentionally returns the one-use token that was requested. `hbx --json exec` returns the protocol object, whose byte fields use JSON Base64 encoding.
 
-With one eligible node and one advertised environment, run `hbx create dev` and inspect it with `hbx get dev`. You can omit the name, select `--node ID --env-id ID` or keep using a local manifest. Create, start, stop and delete wait up to five minutes by default. Use `--ready-timeout 10m` or `--no-wait` and track the returned operation ID. Scripted sandbox and snapshot deletes require `--yes`. Aliases include `ls`, `rm` and `forward`. For guest environment variables use `hbx exec dev --env-file vars -e MODE=test -- printenv MODE`.
+With one eligible node and one advertised environment, run `hbx create dev --egress offline` and inspect it with `hbx get dev`. You can omit the name, select `--node ID --env-id ID` or keep using a local manifest. Create, start, stop and delete wait up to five minutes by default. Use `--ready-timeout 10m` or `--no-wait` and track the returned operation ID. Scripted sandbox and snapshot deletes require `--yes`. Aliases include `ls`, `rm` and `forward`. For guest environment variables use `hbx exec dev --env-file vars -e MODE=test -- printenv MODE`.
 
 Run `hbx completion bash` (or zsh, fish, powershell) to generate a completion script. `hbx update --check` compares releases. `hbx update` verifies the release binary against SHA256SUMS before replacement. Use `--version TAG` for a specific release. Downgrading or replacing an untagged build requires `--force`. Tagged builds check for releases at most daily in interactive sessions. Disable the notice with `-q` or `HBX_NO_UPDATE_CHECK=1`.
 
@@ -38,7 +38,7 @@ Create explicitly placed compute using a single `protocol.Environment` JSON file
 
 ```sh
 hbx nodes
-hbx create research --node studio --runtime mac-vz --environment /absolute/path/environment.json --cpu 2 --memory 2048 --disk 4 --idempotency-key research-create-001 --wait
+hbx create research --egress offline --node studio --runtime mac-vz --environment /absolute/path/environment.json --cpu 2 --memory 2048 --disk 4 --idempotency-key research-create-001 --wait
 hbx exec research -- uname -a
 hbx stop research --idempotency-key research-stop-001 --wait
 hbx resize research --cpu 1 --memory 1536 --idempotency-key research-size-001 --wait
@@ -125,7 +125,7 @@ Storage profiles contain metadata endpoints and secret references, never passwor
 
 ```sh
 hbx storage add --file /absolute/path/storage-profile.json
-hbx create research-data --node studio --runtime mac-vz --environment /absolute/path/environment.json --mount sample=/data/sample --wait
+hbx create research-data --egress offline --node studio --runtime mac-vz --environment /absolute/path/environment.json --mount sample=/data/sample --wait
 ```
 
 For an offline consistent backup, stop the control process first. The command refuses an active state lock and an existing backup destination. Backups include the private CA and signing keys and must remain protected:

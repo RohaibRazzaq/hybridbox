@@ -263,6 +263,17 @@ func (s *Server) createSandbox(w http.ResponseWriter, r *http.Request, a actor) 
 	if a.project != s.cfg.Project {
 		scope += "/" + a.project
 	}
+	if err := s.requireChoice(w, a, b); err != nil {
+		// A byte-identical historical retry may only recover its receipt.
+		// No new operation or policy can be created on this branch.
+		if b.NetworkPolicy == nil || b.NetworkPolicy.EgressMode == "" {
+			if _, _, receipt, lookup := s.idempotency(a, r, scope, b); lookup == nil && receipt != nil {
+				operationResponse(w, *receipt)
+				return nil
+			}
+		}
+		return err
+	}
 	key, digest, old, e := s.idempotency(a, r, scope, b)
 	if e != nil {
 		return e
@@ -281,7 +292,7 @@ func (s *Server) createSandbox(w http.ResponseWriter, r *http.Request, a actor) 
 	if e != nil && !errors.Is(e, sql.ErrNoRows) {
 		return databaseUnavailable()
 	}
-	if e != nil || n.Revoked || !s.inProject(a, n.Project) || n.Role == protocol.NodeRoleEgressOnly {
+	if e != nil || n.Revoked || !s.inProject(a, n.Project) || n.Role == protocol.NodeRoleEgressOnly || (creatorPolicy{s}).managed(n) {
 		return fail(400, "invalid_node", "node unavailable")
 	}
 	if e := s.nodeEligible(n); e != nil {

@@ -43,7 +43,7 @@ func (a *app) get(ctx context.Context, args []string) error {
 			break
 		}
 	}
-	mode, state := "disabled", "closed"
+	mode, state := "legacy", "node-policy"
 	if p := b.NetworkPolicy; p != nil {
 		if p.AllowPublicInternet || len(p.L4Allowlist) > 0 {
 			mode, state = "host", "configured"
@@ -51,7 +51,12 @@ func (a *app) get(ctx context.Context, args []string) error {
 		if p.EgressMode != "" {
 			mode = string(p.EgressMode)
 		}
-		if p.EgressMode == protocol.EgressModeCreator {
+		if p.EgressMode == protocol.EgressModeHost {
+			state = "configured"
+		} else if p.EgressMode == protocol.EgressModeDisabled {
+			state = "closed"
+		}
+		if p.EgressMode.Tunnel() {
 			state = "unknown"
 			var dir egress.Directory
 			if c.Do(ctx, "GET", "/v1/egress/nodes", nil, &dir, "") == nil {

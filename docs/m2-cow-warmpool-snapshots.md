@@ -137,7 +137,7 @@ hbx snapshot list
 hbx snapshot get "$SNAPSHOT_ID" --json
 
 # 2. 从快照恢复到新沙箱
-hbx create my-dev-fork --node "$NODE_ID" --runtime linux-firecracker \
+hbx create my-dev-fork --egress offline --node "$NODE_ID" --runtime linux-firecracker \
   --environment /path/to/env.json --from-snapshot "$SNAPSHOT_ID" --wait
 
 # 3. 核验恢复结果后删除快照

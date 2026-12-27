@@ -16,6 +16,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/SingularityX-Evolution/hybridbox/internal/protocol"
@@ -139,6 +140,32 @@ func New(c Config) (*Client, error) {
 	return &Client{cfg: c, http: &http.Client{Timeout: 35 * time.Second, Transport: &http.Transport{TLSClientConfig: tc, Proxy: nil}, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}}, nil
 }
 func (c *Client) Close() { c.http.CloseIdleConnections() }
+
+// Transport may still be reading the request when Do returns an error.
+// Only wipe the encoded profile after the transport relinquishes the body.
+type privateRequest struct {
+	mu             sync.Mutex
+	remaining, raw []byte
+}
+
+func (b *privateRequest) Read(dst []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if len(b.remaining) == 0 {
+		return 0, io.EOF
+	}
+	n := copy(dst, b.remaining)
+	b.remaining = b.remaining[n:]
+	return n, nil
+}
+func (b *privateRequest) Close() error {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	clear(b.raw)
+	b.remaining = nil
+	return nil
+}
+
 func (c *Client) Do(ctx context.Context, method, path string, body, out any, idem string) error {
 	if !strings.HasPrefix(path, "/v1/") && !strings.HasPrefix(path, "/healthz") {
 		return errors.New("unsupported control path")
@@ -149,7 +176,13 @@ func (c *Client) Do(ctx context.Context, method, path string, body, out any, ide
 		if e != nil {
 			return e
 		}
-		reader = bytes.NewReader(b)
+		if path == "/v1/egress/profiles" {
+			private := &privateRequest{raw: b, remaining: b}
+			defer private.Close()
+			reader = private
+		} else {
+			reader = bytes.NewReader(b)
+		}
 	}
 	r, e := http.NewRequestWithContext(ctx, method, c.cfg.URL+path, reader)
 	if e != nil {
@@ -176,6 +209,7 @@ func (c *Client) Do(ctx context.Context, method, path string, body, out any, ide
 	if e != nil {
 		return e
 	}
+	defer clear(raw)
 	if len(raw) > 4<<20 {
 		return errors.New("control response exceeds size limit")
 	}

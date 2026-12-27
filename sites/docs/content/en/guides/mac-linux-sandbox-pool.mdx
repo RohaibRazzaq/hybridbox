@@ -57,9 +57,9 @@ Each sandbox is placed on a node you name. The runtime must match the node: `lin
 
 ```sh
 hbx nodes
-hbx create agent-linux --node linux-01 --runtime linux-firecracker \
+hbx create agent-linux --egress offline --node linux-01 --runtime linux-firecracker \
   --environment /absolute/path/env-linux.json --cpu 2 --memory 2048 --disk 4 --wait
-hbx create agent-mac --node mac-mini --runtime mac-vz \
+hbx create agent-mac --egress offline --node mac-mini --runtime mac-vz \
   --environment /absolute/path/env-mac.json --cpu 2 --memory 2048 --disk 4 --wait
 hbx exec agent-linux -- uname -m
 hbx exec agent-mac -- uname -m
@@ -80,7 +80,7 @@ The environment file must be one the node has approved. Firecracker environments
 | Copy-on-write disks | Shared read-only root image, bounded writable layer, seed disk (optional XFS reflink) | APFS `clonefile(2)` copy of the system disk |
 | Warm pool | Optional, `hbx agent --warm-pool-config FILE` | Optional, `hbx agent --warm-pool-config FILE` |
 | Resize after stop | 1 vCPU or an even count up to 32; RAM from 512 MiB in 256 MiB steps | RAM from 512 MiB in 256 MiB steps, within the node's budget |
-| Creator-side egress | No usable outbound access: `allow_public_internet` and L4 allowlists are rejected (`400 unsafe_egress`), and without them the daemon allows no destination | Yes, with `allow_public_internet` and/or an `l4_allowlist` in the policy |
+| Creator-side egress | `proxy_public_web: true` | `proxy_public_web: true` |
 | Type A snapshots | Create and restore | Create and restore, including restore of a Linux node's snapshot |
 
 ## Move work between Linux and Mac
@@ -90,7 +90,7 @@ Type A snapshots store an encrypted, canonical copy of the files in `/workspace`
 ```sh
 hbx snapshot create agent-linux --name before-refactor --wait
 hbx snapshot list --json
-hbx create agent-mac-2 --node mac-mini --runtime mac-vz \
+hbx create agent-mac-2 --egress offline --node mac-mini --runtime mac-vz \
   --environment /absolute/path/env-mac.json --from-snapshot SNAPSHOT_ID --wait
 ```
 

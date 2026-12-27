@@ -27,7 +27,7 @@ Type A 快照是 `/workspace` 文件的加密规范副本（`filetree-cdc-v1`）
 ```sh
 hbx snapshot create dev-box --name before-refactor --wait
 hbx snapshot list --json
-hbx create dev-box-2 --node NODE --runtime mac-vz --environment ENV.json --from-snapshot SNAPSHOT_ID --wait
+hbx create dev-box-2 --egress offline --node NODE --runtime mac-vz --environment ENV.json --from-snapshot SNAPSHOT_ID --wait
 ```
 
 ## 可选的外部存储配置
@@ -36,7 +36,7 @@ StorageProfile 描述节点可以只读挂载（或按需可写挂载）到 `/da
 
 ```sh
 hbx storage add --file /absolute/path/storage-profile.json
-hbx create data-box --node NODE --runtime mac-vz --environment ENV.json --mount sample=/data/sample --wait
+hbx create data-box --egress offline --node NODE --runtime mac-vz --environment ENV.json --mount sample=/data/sample --wait
 ```
 
 挂载默认为必需且只读，除非显式添加 `--writable`。必需挂载不可用时，沙箱不会就绪。登记 profile 不能证明挂载可用；控制台的存储页会到 guest 中探测真实挂载状态。网络文件系统报告的容量是逻辑容量，不代表宿主剩余磁盘。

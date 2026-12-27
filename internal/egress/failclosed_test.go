@@ -44,7 +44,7 @@ func TestFailClosedHTTPStream(t *testing.T) {
 				<-r.Context().Done()
 			}))
 			defer origin.Close()
-			policy := &protocol.NetworkPolicy{EgressMode: protocol.EgressModeCreator, EgressNodeID: "creator", AllowPublicInternet: true}
+			policy := &protocol.NetworkPolicy{EgressMode: protocol.EgressModeCreator, EgressNodeID: "creator", ProxyPublicWeb: true}
 			resolver := new(testResolver)
 			resolver.set("origin.example", "8.8.8.8")
 			cfg := Config{Policy: policy, Resolver: resolver, Dialer: &localTestDialer{backend: origin.Listener.Addr().String(), reportChecked: true}}
@@ -173,7 +173,7 @@ func TestCreatorTunnelSlowHandshake(t *testing.T) {
 			resolver.set("origin.example", "8.8.8.8")
 			dialer := &localTestDialer{backend: origin.Listener.Addr().String(), reportChecked: true}
 			cfg := Config{
-				Policy:   &protocol.NetworkPolicy{EgressMode: protocol.EgressModeCreator, EgressNodeID: "creator", AllowPublicInternet: true},
+				Policy:   &protocol.NetworkPolicy{EgressMode: protocol.EgressModeCreator, EgressNodeID: "creator", ProxyPublicWeb: true},
 				Resolver: resolver, Dialer: dialerFunc(func(ctx context.Context, network, address string) (net.Conn, error) {
 					select {
 					case <-time.After(375 * time.Millisecond):

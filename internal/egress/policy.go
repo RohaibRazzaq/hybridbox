@@ -207,7 +207,7 @@ func (s *Server) targetPort(ctx context.Context, host, port string) ([]netip.Add
 		}
 	}
 	exact := exactEndpoint(s.cfg.Policy, host, port)
-	if s.cfg.Policy != nil && !exact && (!s.cfg.Policy.AllowPublicInternet || port != "80" && port != "443") {
+	if s.cfg.Policy != nil && !exact && (!(s.cfg.Policy.AllowPublicInternet || (s.cfg.Policy.EgressMode.Tunnel() && s.cfg.Policy.ProxyPublicWeb)) || port != "80" && port != "443") {
 		return nil, denied("endpoint_denied")
 	}
 	// CONNECT and SOCKS expose no authenticated DNS answer. Apply all name
@@ -262,7 +262,7 @@ func (s *Server) targetPort(ctx context.Context, host, port string) ([]netip.Add
 		return nil, e
 	}
 	for _, ip := range ips {
-		if !publicAddress(ip) && (!exact || s.cfg.Upstream != nil || (s.cfg.Policy != nil && s.cfg.Policy.EgressMode == protocol.EgressModeCreator)) {
+		if !publicAddress(ip) && (!exact || s.cfg.Upstream != nil || (s.cfg.Policy != nil && s.cfg.Policy.EgressMode.Tunnel())) {
 			return nil, denied("address_denied")
 		}
 		if blocked[ip.Unmap()] {

@@ -140,6 +140,8 @@ func (a *app) dispatch(ctx context.Context, args []string) error {
 		return a.usage()
 	case "version":
 		return a.version(args[1:])
+	case "egress":
+		return a.egressCommand(ctx, args[1:])
 	case "daemon":
 		return runDaemon(a, ctx, args[1:])
 	case "metering":
@@ -205,7 +207,8 @@ Developer / Sandbox
   catalog                   Read the authorized node, VM, operation and storage directory
   operations [ID] [--wait]  Inspect asynchronous results
   snapshot create|list|get|delete              Manage workspace snapshots
-  create [NAME]             [--node ID] [--runtime TYPE] [--env-id ID | --environment FILE] [--from-snapshot ID]
+  create [NAME] --egress creator|clash|relay|offline|host [--egress-node ID|auto] [--clash-file PATH] [--egress-profile ID]
+                            [--node ID] [--runtime TYPE] [--env-id ID | --environment FILE] [--from-snapshot ID]
                             [--cpu N] [--memory MIB] [--disk GIB] [--wait]
   start|stop|force-stop|delete NAME [--no-wait] [--ready-timeout 5m]
   create, start, stop and delete wait by default. Use --yes (-y) for scripted deletes.
@@ -232,7 +235,8 @@ Developer / Sandbox
   usage | metering summary|ledger               Read resource usage
 
 Creator Egress
-  daemon --node ID --derp-map URL [--upstream-file PATH]`+hostHelp)
+  egress nodes | set NAME --creator ID
+  daemon --node ID --derp-map URL [--name NAME] [--upstream-file PATH | --clash-subscription-file PATH | --managed]`+hostHelp)
 	return e
 }
 

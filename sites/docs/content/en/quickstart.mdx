@@ -77,7 +77,7 @@ hbx --config .hbx/client.json --json list
 On a Linux machine with KVM or an Apple Silicon Mac, enroll it as a node (see [Node enrollment and runtimes](/en/docs/guides/nodes/)). First, create a sandbox and run commands inside it:
 
 ```sh
-hbx create dev-box --node NODE --runtime linux-firecracker \
+hbx create dev-box --egress offline --node NODE --runtime linux-firecracker \
   --environment /absolute/path/env.json --cpu 2 --memory 2048 --disk 4 --wait
 hbx exec dev-box -- uname -a
 hbx exec dev-box --stdin -- tar xf - -C /workspace < project.tar

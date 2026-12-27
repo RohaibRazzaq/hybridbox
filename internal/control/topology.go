@@ -81,6 +81,15 @@ func (s *Server) checkSandboxFeatures(n protocol.Node, b protocol.Sandbox) error
 		if p == nil {
 			return nil
 		}
+		if p.EgressMode == protocol.EgressModeDisabled && !p.PreferVsock && len(p.VsockForwards) == 0 && c.NetworkIsolation {
+			return nil
+		}
+		if p.EgressMode.Tunnel() && b.Runtime != "mac-vz" && (p.AllowPublicInternet || len(p.L4Allowlist) > 0) {
+			return fail(400, "unsafe_egress", "use proxy_public_web instead of host routing")
+		}
+		if (p.EgressMode.Tunnel() || p.EgressMode == protocol.EgressModeHost) && (t == nil || !slices.Contains(t.EgressModes, p.EgressMode)) {
+			return fail(409, "egress_mode_unavailable", "upgrade the compute agent or choose a supported exit")
+		}
 		if !c.NetworkIsolation || t == nil ||
 			((p.AllowPublicInternet || len(p.L4Allowlist) != 0) && !t.L4AllowlistSupported) ||
 			((p.PreferVsock || len(p.VsockForwards) != 0) && !t.VsockSupported) {

@@ -68,7 +68,7 @@ def run(args):
         disk_guard(lab.path, reserve_bytes=6 * 1024**3)
         lab.data.setdefault('create_intents', []).append({'name': name, 'node': node, 'idempotency_key': name + '-create'})
         lab.persist()  # Recovery must know the intent even if the POST reply is lost.
-        spec = ['create', name, '--no-wait', '--node', node, '--runtime', 'mac-vz', '--environment',
+        spec = ['create', name, '--egress', 'offline', '--no-wait', '--node', node, '--runtime', 'mac-vz', '--environment',
                 str(lab.path / 'environment.json'), '--cpu', '2', '--memory', '2048', '--disk', '1',
                 '--idempotency-key', name + '-create', *extra]
         operation = lab.cli(*spec)

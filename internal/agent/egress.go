@@ -69,6 +69,11 @@ func egressEnvironment(original map[string]string) map[string]string {
 			out[k] = guestProxyURL
 		}
 	}
+	for k, v := range map[string]string{"ALL_PROXY": "socks5h://127.0.0.1:3128", "all_proxy": "socks5h://127.0.0.1:3128", "NODE_USE_ENV_PROXY": "1"} {
+		if _, ok := out[k]; !ok {
+			out[k] = v
+		}
+	}
 	for _, k := range []string{"no_proxy", "NO_PROXY"} {
 		if _, ok := out[k]; !ok {
 			out[k] = "localhost,127.0.0.1,::1"
@@ -124,7 +129,7 @@ func (a *agent) egressAllowed(id string, generation int64) bool {
 }
 
 func creatorEgress(b protocol.Sandbox) bool {
-	return b.NetworkPolicy != nil && b.NetworkPolicy.EgressMode == protocol.EgressModeCreator
+	return b.NetworkPolicy != nil && b.NetworkPolicy.EgressMode.Tunnel()
 }
 
 func (a *agent) policyMatches(id string, policy *protocol.NetworkPolicy) bool {
@@ -142,7 +147,7 @@ func (a *agent) usesEgressProxy(b protocol.Sandbox) bool {
 	if b.NetworkPolicy == nil {
 		return a.cfg.EgressPolicy != nil
 	}
-	if creatorEgress(b) {
+	if creatorEgress(b) || b.NetworkPolicy.EgressMode == protocol.EgressModeHost && a.cfg.EgressPolicy != nil {
 		return true
 	}
 	return b.Runtime == "mac-vz" && (b.NetworkPolicy.AllowPublicInternet || len(b.NetworkPolicy.L4Allowlist) > 0)
@@ -158,6 +163,9 @@ func (a *agent) ensureEgress(ctx context.Context, b protocol.Sandbox, ep protoco
 			a.setEgressInternalPorts(b.ID, "", nil)
 		}
 		return errors.New("unsafe creator egress policy")
+	}
+	if b.NetworkPolicy != nil && b.NetworkPolicy.EgressMode == protocol.EgressModeHost && a.cfg.EgressPolicy == nil {
+		return errors.New("host proxy unavailable")
 	}
 	proxy := a.usesEgressProxy(b)
 	var forwards []protocol.VsockForward
@@ -322,6 +330,9 @@ func (a *agent) startEgressProxy(ctx, lifetime context.Context, b protocol.Sandb
 	} else {
 		config := egress.Config{Listener: ln, Policy: b.NetworkPolicy}
 		if p := a.cfg.EgressPolicy; p != nil {
+			if b.NetworkPolicy != nil && b.NetworkPolicy.EgressMode == protocol.EgressModeHost {
+				config.Policy = nil
+			}
 			config.DenyHosts, config.DenyPrefixes = p.DenyHosts, p.prefixes
 		}
 		s.proxy, err = egress.Start(lifetime, config)
@@ -498,6 +509,8 @@ func (c *creatorConn) Close() error { c.cancel(); return c.Conn.Close() }
 // The fixed loopback endpoint remains unusable while the agent is disconnected.
 const installEgressEnvironment = `import os, pathlib, tempfile
 values = {k: 'http://127.0.0.1:3128' for k in ('http_proxy', 'https_proxy', 'HTTP_PROXY', 'HTTPS_PROXY')}
+values.update({k: 'socks5h://127.0.0.1:3128' for k in ('ALL_PROXY', 'all_proxy')})
+values['NODE_USE_ENV_PROXY'] = '1'
 values.update({k: 'localhost,127.0.0.1,::1' for k in ('no_proxy', 'NO_PROXY')})
 def write(path, text):
     p = pathlib.Path(path)

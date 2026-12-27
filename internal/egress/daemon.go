@@ -9,6 +9,8 @@ import (
 	"net/netip"
 	"net/url"
 	"reflect"
+	"runtime"
+	"strconv"
 	"time"
 
 	"github.com/SingularityX-Evolution/hybridbox/internal/client"
@@ -20,6 +22,10 @@ import (
 // Only this allowlist goes to control. Neither Config nor proxy errors are
 // accepted as a source of status fields.
 type Registration struct {
+	Name         string            `json:"name,omitempty"`
+	OS           string            `json:"os,omitempty"`
+	Arch         string            `json:"arch,omitempty"`
+	Features     []string          `json:"features,omitempty"`
 	NodeID       string            `json:"node_id"`
 	PeerKey      string            `json:"peer_key"`
 	Address      string            `json:"address"`
@@ -29,6 +35,10 @@ type Registration struct {
 	ProxyKind    string            `json:"proxy_kind"`
 }
 type NodeStatus struct {
+	Name         string                      `json:"name,omitempty"`
+	OS           string                      `json:"os,omitempty"`
+	Arch         string                      `json:"arch,omitempty"`
+	Features     []string                    `json:"features,omitempty"`
 	NodeID       string                      `json:"node_id"`
 	Role         protocol.NodeRole           `json:"role"`
 	ComputeQuota int                         `json:"compute_quota"`
@@ -63,6 +73,11 @@ const (
 var errUnavailable = errors.New("creator egress authorization unavailable")
 
 type Daemon struct {
+	Name       string
+	Managed    bool
+	Protected  []string
+	Endpoints  []string
+	proof      string
 	Control    *client.Client
 	NodeID     string
 	KeyPath    string
@@ -72,15 +87,21 @@ type Daemon struct {
 	Ready      func(NodeStatus)
 }
 
+func (d *Daemon) mode() protocol.EgressMode {
+	if d.Managed {
+		return protocol.EgressModeRelay
+	}
+	return protocol.EgressModeCreator
+}
 func (d *Daemon) check(ctx context.Context, id, grant string) (CheckResult, error) {
 	ctx, cancel := context.WithTimeout(ctx, checkTimeout)
 	defer cancel()
 	var out CheckResult
 	req := CheckRequest{NodeID: d.NodeID, SandboxID: id, GrantID: grant}
-	err := d.Control.Do(ctx, "POST", "/v1/egress/grants/check", req, &out, "")
+	err := d.Control.Do(ctx, "POST", "/v1/egress/grants/check"+d.proof, req, &out, "")
 	b := out.Sandbox
 	if err != nil || ctx.Err() != nil || b.ID != id || b.AccessRevoked || b.Desired != "running" ||
-		b.NetworkPolicy == nil || b.NetworkPolicy.EgressMode != protocol.EgressModeCreator ||
+		b.NetworkPolicy == nil || b.NetworkPolicy.EgressMode != d.mode() ||
 		b.NetworkPolicy.EgressNodeID != d.NodeID {
 		return CheckResult{}, errUnavailable
 	}
@@ -92,6 +113,11 @@ func (d *Daemon) lookup(ctx context.Context, id, service string) (protocol.Sandb
 		return protocol.Sandbox{}, protocol.Service{}, errUnavailable
 	}
 	out, err := d.check(ctx, id, "")
+	// Transport recognizes the creator tunnel wire protocol. Adapt only its
+	// routing view. handle reloads the actual policy under the signed grant.
+	if err == nil && d.Managed {
+		out.Sandbox.NetworkPolicy.EgressMode = protocol.EgressModeCreator
+	}
 	return out.Sandbox, protocol.Service{}, err
 }
 
@@ -129,6 +155,9 @@ func (d *Daemon) proxyConfig(policy *protocol.NetworkPolicy) Config {
 		seen[name] = true
 		hosts = append(hosts, name)
 	}
+	for _, name := range d.Protected {
+		add(name)
+	}
 	if u, err := url.Parse(d.DERPMapURL); err == nil {
 		add(u.Hostname())
 	}
@@ -145,7 +174,14 @@ func (d *Daemon) proxyConfig(policy *protocol.NetworkPolicy) Config {
 }
 
 func (d *Daemon) handle(ctx context.Context, b protocol.Sandbox, g protocol.Grant, wire net.Conn) error {
-	if b.NetworkPolicy == nil || b.NetworkPolicy.EgressMode != protocol.EgressModeCreator ||
+	if d.Managed {
+		out, err := d.check(ctx, b.ID, g.ID)
+		if err != nil || out.Grant != g {
+			return errUnavailable
+		}
+		b = out.Sandbox
+	}
+	if b.NetworkPolicy == nil || b.NetworkPolicy.EgressMode != d.mode() ||
 		b.NetworkPolicy.EgressNodeID != d.NodeID || g.Action != "egress" ||
 		g.TargetSandboxID != b.ID || g.TargetGeneration != b.Generation ||
 		g.SourceNodeID != b.NodeID || g.TargetNodeID != d.NodeID || g.Actor != b.Owner {
@@ -169,7 +205,19 @@ func (d *Daemon) handle(ctx context.Context, b protocol.Sandbox, g protocol.Gran
 			}
 		}
 	}()
-	return serveStream(ctx, d.proxyConfig(b.NetworkPolicy), wire)
+	cfg := d.proxyConfig(b.NetworkPolicy)
+	if d.Managed {
+		fetch, stop := context.WithTimeout(ctx, 5*time.Second)
+		defer stop()
+		u, err := d.upstream(fetch, CheckRequest{NodeID: d.NodeID, SandboxID: b.ID, GrantID: g.ID}, cfg.DenyHosts)
+		if err != nil || u == nil {
+			return errUnavailable
+		}
+		defer u.Clear()
+		defer cancel()
+		cfg.Upstream = u
+	}
+	return serveStream(ctx, cfg, wire)
 }
 
 func (d *Daemon) Run(ctx context.Context) error {
@@ -194,9 +242,25 @@ func (d *Daemon) Run(ctx context.Context) error {
 		return errors.New("creator transport unavailable")
 	}
 	defer srv.Close()
-	req := Registration{
+	req := Registration{Name: d.Name, OS: runtime.GOOS, Arch: runtime.GOARCH, Features: []string{"proxy_public_web"},
 		NodeID: d.NodeID, InstanceID: protocol.NewID("daemon"), PeerKey: srv.PeerKey(),
 		Address: srv.Address(), Role: protocol.NodeRoleEgressOnly, ComputeQuota: 0, ProxyKind: d.Upstream.Kind(),
+	}
+	var lease protocol.NodeLease
+	renew := func(ctx context.Context) error {
+		var next protocol.NodeLease
+		if d.Control.Do(ctx, "POST", "/v1/nodes/self/lease", protocol.NodeLeaseRequest{InstanceID: req.InstanceID}, &next, "") != nil || next.InstanceID != req.InstanceID || next.Epoch < 1 || lease.Epoch != 0 && lease.Epoch != next.Epoch {
+			return errUnavailable
+		}
+		lease = next
+		return nil
+	}
+	if d.Managed {
+		if len(d.Endpoints) == 0 || d.Upstream != nil || renew(ctx) != nil {
+			return errUnavailable
+		}
+		d.proof = "?instance_id=" + req.InstanceID + "&lease_epoch=" + strconv.FormatInt(lease.Epoch, 10)
+		req.ProxyKind = "managed"
 	}
 	failed := make(chan error, 1)
 	go func() { failed <- srv.Run(ctx) }()
@@ -206,14 +270,18 @@ func (d *Daemon) Run(ctx context.Context) error {
 	for {
 		heartbeat, stop := context.WithTimeout(ctx, checkTimeout)
 		var out NodeStatus
-		err = d.Control.Do(heartbeat, "POST", "/v1/egress/nodes", req, &out, "")
+		if d.Managed && time.Until(lease.ExpiresAt) < 10*time.Second && renew(heartbeat) != nil {
+			stop()
+			return errUnavailable
+		}
+		err = d.Control.Do(heartbeat, "POST", "/v1/egress/nodes"+d.proof, req, &out, "")
 		stop()
 		if ctx.Err() != nil {
 			return nil
 		}
 		if err != nil || out.NodeID != d.NodeID || out.Role != req.Role || out.ComputeQuota != 0 ||
 			out.Status.State != "connected" || out.Status.ProxyKind != req.ProxyKind ||
-			out.Status.Mode != protocol.EgressModeCreator || out.Status.Reason != "" {
+			out.Status.Mode != d.mode() || out.Status.Reason != "" {
 			cancel()
 			return errUnavailable
 		}

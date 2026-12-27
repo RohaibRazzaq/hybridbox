@@ -53,7 +53,6 @@ func TestEgressCreatorPolicyScope(t *testing.T) {
 		func(n *protocol.Node) { n.Revoked = true },
 		func(n *protocol.Node) { n.Role = protocol.NodeRoleCompute },
 		func(n *protocol.Node) { n.ComputeQuota = nil },
-		func(n *protocol.Node) { n.LastSeen = now.Add(-egress.NodeTimeout) },
 	} {
 		bad := n
 		change(&bad)
@@ -61,6 +60,14 @@ func TestEgressCreatorPolicyScope(t *testing.T) {
 	}
 	b.Runtime = "linux-firecracker"
 	check(n, b, false)
+	n.LastSeen = now.Add(-egress.NodeTimeout)
+	b.NetworkPolicy.AllowPublicInternet = false
+	b.NetworkPolicy.ProxyPublicWeb = true
+	check(n, b, false)
+	if err := put(f.s.store.db, "egress-session", n.ID, daemonLease{Features: []string{"proxy_public_web"}}); err != nil {
+		t.Fatal(err)
+	}
+	check(n, b, true)
 	status, raw := f.request(f.client, f.bob, "POST", "/v1/egress/nodes", "", map[string]any{"node_id": "other", "proxy_kind": "http", "url": "http://user:pass@127.0.0.1:7890"})
 	if status != 400 || bytes.Contains(raw, []byte("pass")) {
 		t.Fatal("private upstream fields were accepted or reflected")
@@ -240,7 +247,7 @@ func TestEgressEncryptedRevocationAndDaemonKill(t *testing.T) {
 		time.Sleep(30 * time.Millisecond)
 	}
 	b := spec(n.ID, "creator-test")
-	b.NetworkPolicy = &protocol.NetworkPolicy{EgressMode: protocol.EgressModeCreator, EgressNodeID: "creator", AllowPublicInternet: true}
+	b.NetworkPolicy = &protocol.NetworkPolicy{EgressMode: protocol.EgressModeCreator, EgressNodeID: "creator", ProxyPublicWeb: true}
 	status, raw = f.request(f.client, f.alice, "POST", "/v1/sandboxes", "creator-sandbox", b)
 	op := decode[protocol.Operation](t, status, raw, 202)
 	req := egress.GrantRequest{SandboxID: op.SandboxID, Generation: 1, NodeID: "creator", SourcePeerKey: source.PeerKey()}

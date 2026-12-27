@@ -4,6 +4,8 @@ import (
 	"database/sql"
 	"errors"
 	"net/http"
+	"regexp"
+	"slices"
 	"time"
 
 	"github.com/SingularityX-Evolution/hybridbox/internal/authz"
@@ -16,10 +18,15 @@ type creatorPolicy struct{ s *Server }
 
 func init() { newEgressPolicyHook = func(s *Server) egressPolicyHook { return creatorPolicy{s} } }
 
+var daemonName = regexp.MustCompile(`^[\p{L}\p{N} ._()-]{1,80}$`)
+
 type daemonLease struct {
-	InstanceID string `json:"instance_id"`
-	Epoch      int64  `json:"epoch"`
-	ProxyKind  string `json:"proxy_kind"`
+	OS         string   `json:"os,omitempty"`
+	Arch       string   `json:"arch,omitempty"`
+	Features   []string `json:"features,omitempty"`
+	InstanceID string   `json:"instance_id"`
+	Epoch      int64    `json:"epoch"`
+	ProxyKind  string   `json:"proxy_kind"`
 }
 
 func egressDenied() error { return fail(403, "egress_denied", "creator egress unavailable") }
@@ -31,7 +38,7 @@ func (h creatorPolicy) live(n protocol.Node) bool {
 
 func (h creatorPolicy) ValidateEgressPolicy(q querier, a actor, b protocol.Sandbox) error {
 	p := b.NetworkPolicy
-	if p == nil || p.EgressMode != protocol.EgressModeCreator {
+	if p == nil || !p.EgressMode.Tunnel() {
 		return nil
 	}
 	if p.Validate() != nil || !h.s.inProject(a, b.Project) || b.NodeID == p.EgressNodeID || b.TrustedLab {
@@ -40,13 +47,25 @@ func (h creatorPolicy) ValidateEgressPolicy(q querier, a actor, b protocol.Sandb
 	// Firecracker translates these flags directly to host NAT rules, before
 	// guest proxy setup. Never admit a policy with an independent host route.
 	if b.Runtime != "mac-vz" && (p.AllowPublicInternet || len(p.L4Allowlist) > 0) {
-		return fail(400, "unsafe_egress", "runtime cannot isolate creator egress")
+		return fail(400, "unsafe_egress", "use proxy_public_web instead of host routing")
 	}
 	n, err := get[protocol.Node](q, "node", p.EgressNodeID)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return databaseUnavailable()
 	}
-	if !h.live(n) || n.ID != p.EgressNodeID || !h.s.inProject(a, n.Project) || n.Owner != b.Owner || n.OwnerKind == "project" {
+	if n.Project != b.Project || n.Revoked || n.Role != protocol.NodeRoleEgressOnly || n.ComputeQuota == nil || *n.ComputeQuota != 0 || n.ID != p.EgressNodeID || !h.s.inProject(a, n.Project) {
+		return egressDenied()
+	}
+	if p.ProxyPublicWeb {
+		l, err := get[daemonLease](q, "egress-session", n.ID)
+		if err != nil || !slices.Contains(l.Features, "proxy_public_web") {
+			return fail(409, "egress_daemon_outdated", "upgrade hbx daemon for proxy_public_web")
+		}
+	}
+	if p.EgressMode == protocol.EgressModeRelay {
+		return h.validateRelay(q, n, b)
+	}
+	if n.Owner != b.Owner || n.OwnerKind == "project" {
 		return egressDenied()
 	}
 	return nil
@@ -81,8 +100,12 @@ func (h creatorPolicy) AllowEgressGrant(q querier, g protocol.Grant) error {
 	if err != nil || b.ID != g.TargetSandboxID || b.Project != g.Project ||
 		b.NodeID != g.SourceNodeID || b.Generation != g.TargetGeneration || b.Desired != "running" || b.AccessRevoked ||
 		b.Owner != g.Actor ||
-		b.NetworkPolicy == nil || b.NetworkPolicy.EgressMode != protocol.EgressModeCreator ||
+		b.NetworkPolicy == nil || !b.NetworkPolicy.EgressMode.Tunnel() ||
 		b.NetworkPolicy.EgressNodeID != g.TargetNodeID {
+		return egressDenied()
+	}
+	target, err := get[protocol.Node](q, "node", g.TargetNodeID)
+	if err != nil || !h.live(target) {
 		return egressDenied()
 	}
 	if h.ValidateEgressPolicy(q, actor{project: g.Project}, b) != nil {
@@ -91,6 +114,12 @@ func (h creatorPolicy) AllowEgressGrant(q querier, g protocol.Grant) error {
 	lease, err := get[daemonLease](q, "egress-session", g.TargetNodeID)
 	if err != nil || lease.Epoch < 1 || lease.Epoch != g.TargetLeaseEpoch {
 		return egressDenied()
+	}
+	if target.OwnerKind == "project" {
+		l, err := get[protocol.NodeLease](q, "node-lease", target.ID)
+		if err != nil || l.InstanceID != lease.InstanceID || !now.Before(l.ExpiresAt) {
+			return egressDenied()
+		}
 	}
 	src, err := get[protocol.Node](q, "node", g.SourceNodeID)
 	if err != nil || src.ID != g.SourceNodeID || h.s.projectOf(src.Project) != g.Project ||
@@ -113,6 +142,12 @@ func (h creatorPolicy) AllowEgressGrant(q querier, g protocol.Grant) error {
 
 func (h creatorPolicy) HandleEgressRoute(w http.ResponseWriter, r *http.Request, a actor) (bool, error) {
 	switch r.Method + " " + r.URL.Path {
+	case "POST /v1/egress/set":
+		return true, h.migrate(w, r, a)
+	case "POST /v1/egress/profiles":
+		return true, h.profile(w, r, a)
+	case "POST /v1/egress/profiles/material":
+		return true, h.material(w, r, a)
 	case "GET /v1/egress/nodes":
 		return true, h.nodes(w, a)
 	case "POST /v1/egress/nodes":
@@ -134,14 +169,22 @@ func (h creatorPolicy) status(n protocol.Node, l daemonLease) egress.NodeStatus 
 	} else if h.live(n) {
 		state = "connected"
 	}
-	return egress.NodeStatus{
+	mode := protocol.EgressModeCreator
+	if n.OwnerKind == "project" {
+		mode = protocol.EgressModeRelay
+	}
+	return egress.NodeStatus{Name: n.Name, OS: l.OS, Arch: l.Arch, Features: l.Features,
 		NodeID: n.ID, Role: n.Role, ComputeQuota: 0,
-		Status: protocol.EgressTunnelStatus{Mode: protocol.EgressModeCreator, State: state, UpdatedAt: n.LastSeen, ProxyKind: l.ProxyKind},
+		Status: protocol.EgressTunnelStatus{Mode: mode, State: state, UpdatedAt: n.LastSeen, ProxyKind: l.ProxyKind},
 	}
 }
 func (h creatorPolicy) nodes(w http.ResponseWriter, a actor) error {
 	if a.node != nil {
-		return egressDenied()
+		if !h.managed(*a.node) {
+			return egressDenied()
+		}
+		write(w, 200, egress.Directory{GrantPublicKey: h.s.publicKey()})
+		return nil
 	}
 	db := h.s.store.db
 	nodes, err := list[protocol.Node](db, "node")
@@ -150,7 +193,7 @@ func (h creatorPolicy) nodes(w http.ResponseWriter, a actor) error {
 	}
 	out := egress.Directory{GrantPublicKey: h.s.publicKey(), Nodes: []egress.NodeStatus{}}
 	for _, n := range nodes {
-		if n.Role != protocol.NodeRoleEgressOnly || !h.s.inProject(a, n.Project) || !canRead(a, n.Owner) {
+		if n.Role != protocol.NodeRoleEgressOnly || !h.s.inProject(a, n.Project) || (n.Owner != a.subject && !h.managed(n)) {
 			continue
 		}
 		l, err := get[daemonLease](db, "egress-session", n.ID)
@@ -164,7 +207,8 @@ func (h creatorPolicy) nodes(w http.ResponseWriter, a actor) error {
 }
 
 func (h creatorPolicy) register(w http.ResponseWriter, r *http.Request, a actor) error {
-	if a.node != nil || (a.role != "owner" && a.role != "operator") {
+	managed := a.node != nil
+	if managed && (!h.managed(*a.node) || !h.proof(r, *a.node)) || !managed && a.role != "owner" && a.role != "operator" {
 		return egressDenied()
 	}
 	var req egress.Registration
@@ -172,17 +216,63 @@ func (h creatorPolicy) register(w http.ResponseWriter, r *http.Request, a actor)
 		return err
 	}
 	status := protocol.EgressTunnelStatus{ProxyKind: req.ProxyKind}
-	if !protocol.ValidID(req.NodeID) || !protocol.ValidID(req.InstanceID) ||
+	if (req.Name != "" && !daemonName.MatchString(req.Name)) || (req.OS != "" && (!protocol.ValidID(req.OS) || len(req.OS) > 24)) || (req.Arch != "" && (!protocol.ValidID(req.Arch) || len(req.Arch) > 24)) || len(req.Features) > 1 || len(req.Features) == 1 && req.Features[0] != "proxy_public_web" || !protocol.ValidID(req.NodeID) || !protocol.ValidID(req.InstanceID) ||
 		req.Role != protocol.NodeRoleEgressOnly || req.ComputeQuota != 0 ||
 		req.ProxyKind == "" || status.Validate() != nil || len(req.Address) > 16384 ||
 		transport.ValidateAddress(req.Address, req.PeerKey) != nil {
 		return fail(400, "invalid_egress_node", "invalid egress registration")
+	}
+	if managed != (req.ProxyKind == "managed") {
+		return egressDenied()
+	}
+	if managed {
+		instance, _ := leaseRequestProof(r)
+		if req.NodeID != a.node.ID || req.InstanceID != instance {
+			return egressDenied()
+		}
 	}
 	var out egress.NodeStatus
 	err := h.s.tx(func(tx *storeTx) error {
 		n, err := get[protocol.Node](tx, "node", req.NodeID)
 		var l daemonLease
 		switch {
+		case managed:
+			if err != nil || !h.managed(n) || n.Revoked || n.Project != a.project {
+				return egressDenied()
+			}
+			if n.Role != protocol.NodeRoleEgressOnly || n.PeerKey == "" {
+				boxes, err := list[protocol.Sandbox](tx, "sandbox")
+				if err != nil {
+					return err
+				}
+				for _, b := range boxes {
+					if b.NodeID == n.ID {
+						return egressDenied()
+					}
+				}
+				nodes, err := list[protocol.Node](tx, "node")
+				if err != nil {
+					return err
+				}
+				for _, other := range nodes {
+					if other.ID != n.ID && other.PeerKey == req.PeerKey {
+						return egressDenied()
+					}
+				}
+				n.Role, n.ComputeQuota, n.PeerKey = protocol.NodeRoleEgressOnly, new(int), req.PeerKey
+				n.Status = nil
+				n.Capabilities = nil
+				if err = h.s.audit(tx, n.ID, "egress.managed", n.ID); err != nil {
+					return err
+				}
+			}
+			if n.PeerKey != req.PeerKey {
+				return egressDenied()
+			}
+			l, err = get[daemonLease](tx, "egress-session", n.ID)
+			if err != nil && !errors.Is(err, sql.ErrNoRows) {
+				return err
+			}
 		case errors.Is(err, sql.ErrNoRows):
 			nodes, err := list[protocol.Node](tx, "node")
 			if err != nil {
@@ -200,7 +290,7 @@ func (h creatorPolicy) register(w http.ResponseWriter, r *http.Request, a actor)
 		case err != nil:
 			return err
 		default:
-			if n.ID != req.NodeID || n.Revoked || n.Role != protocol.NodeRoleEgressOnly ||
+			if n.OwnerKind == "project" || n.ID != req.NodeID || n.Revoked || n.Role != protocol.NodeRoleEgressOnly ||
 				n.Owner != a.subject || n.Project != a.project || n.PeerKey != req.PeerKey || n.ComputeQuota == nil || *n.ComputeQuota != 0 {
 				return egressDenied()
 			}
@@ -212,7 +302,11 @@ func (h creatorPolicy) register(w http.ResponseWriter, r *http.Request, a actor)
 				return fail(409, "egress_busy", "creator already connected")
 			}
 		}
-		if !h.live(n) || l.InstanceID != req.InstanceID || req.Address != n.Address || req.ProxyKind != l.ProxyKind {
+		if req.Name != "" {
+			n.Name = req.Name
+		}
+		if l.OS != req.OS || l.Arch != req.Arch || !slices.Equal(l.Features, req.Features) || !h.live(n) || l.InstanceID != req.InstanceID || req.Address != n.Address || req.ProxyKind != l.ProxyKind {
+			l.OS, l.Arch, l.Features = req.OS, req.Arch, req.Features
 			l.Epoch++
 			l.InstanceID, l.ProxyKind = req.InstanceID, req.ProxyKind
 			if err = put(tx, "egress-session", n.ID, l); err != nil {
@@ -301,7 +395,11 @@ func (h creatorPolicy) check(w http.ResponseWriter, r *http.Request, a actor) er
 		return egressDenied()
 	}
 	db := h.s.store.db
-	if a.node != nil {
+	managed := a.node != nil && h.managed(*a.node)
+	if managed && (a.node.ID != req.NodeID || a.node.Role != protocol.NodeRoleEgressOnly || !h.proof(r, *a.node)) {
+		return egressDenied()
+	}
+	if a.node != nil && !managed {
 		// Only the bound compute identity may recheck its own active grant.
 		// Do not grant devices the creator's sandbox lookup capability.
 		if !protocol.ValidID(req.GrantID) || a.node.Role == protocol.NodeRoleEgressOnly {
@@ -321,8 +419,8 @@ func (h creatorPolicy) check(w http.ResponseWriter, r *http.Request, a actor) er
 		return nil
 	}
 	b, err := get[protocol.Sandbox](db, "sandbox", req.SandboxID)
-	if err != nil || b.Owner != a.subject || b.Project != a.project || b.AccessRevoked || b.Desired != "running" ||
-		b.NetworkPolicy == nil || b.NetworkPolicy.EgressMode != protocol.EgressModeCreator || b.NetworkPolicy.EgressNodeID != req.NodeID || h.ValidateEgressPolicy(db, a, b) != nil {
+	if err != nil || (!managed && b.Owner != a.subject) || b.Project != a.project || b.AccessRevoked || b.Desired != "running" ||
+		b.NetworkPolicy == nil || !b.NetworkPolicy.EgressMode.Tunnel() || managed != (b.NetworkPolicy.EgressMode == protocol.EgressModeRelay) || b.NetworkPolicy.EgressNodeID != req.NodeID || h.ValidateEgressPolicy(db, a, b) != nil {
 		return egressDenied()
 	}
 	// Omit workloads, mounts, images and unrelated sandbox configuration.

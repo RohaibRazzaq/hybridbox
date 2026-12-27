@@ -198,7 +198,7 @@ func (f *fixture) readyNode() (protocol.Node, *http.Client) {
 	return n, c
 }
 func spec(node, name string) protocol.Sandbox {
-	return protocol.Sandbox{Name: name, NodeID: node, Runtime: "mac-vz", Environment: protocol.Environment{ID: "test-image", Arch: "arm64", Image: "https://example.test/disk", ImageSHA256: strings.Repeat("a", 64)}, Resources: protocol.Resources{VCPU: 2, MemoryMiB: 2048, DiskGiB: 4}}
+	return protocol.Sandbox{NetworkPolicy: &protocol.NetworkPolicy{EgressMode: protocol.EgressModeDisabled}, Name: name, NodeID: node, Runtime: "mac-vz", Environment: protocol.Environment{ID: "test-image", Arch: "arm64", Image: "https://example.test/disk", ImageSHA256: strings.Repeat("a", 64)}, Resources: protocol.Resources{VCPU: 2, MemoryMiB: 2048, DiskGiB: 4}}
 }
 func (f *fixture) create(n protocol.Node, name, token, idem string) protocol.Operation {
 	status, b := f.request(f.client, token, "POST", "/v1/sandboxes", idem, spec(n.ID, name))

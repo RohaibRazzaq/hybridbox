@@ -17,14 +17,14 @@ Use this workflow from Claude Code, Codex, Cursor, Antigravity or OpenCode. Chec
 ## Work in a sandbox
 
 ```sh
-hbx create dev --json
+hbx create dev --egress offline --json
 hbx get dev --json
 hbx exec dev --cwd /workspace -- pwd
 hbx exec dev --env-file ./test.env -e MODE=test -- sh -c 'printf "%s\n" "$MODE"'
 hbx port-forward dev 8080:3000
 ```
 
-With one eligible node and one compatible environment, `create` infers placement. Omit the name to generate one. If choices are ambiguous, use `hbx create dev --node NODE_ID --env-id ENV_ID` and specify `--runtime` if necessary. Record the returned `sandbox_id` and use it in place of `dev`. Check observed state and readiness before executing.
+With one eligible node and one compatible environment, `create` infers placement. Omit the name to generate one. If choices are ambiguous, use `hbx create dev --egress offline --node NODE_ID --env-id ENV_ID` and specify `--runtime` if necessary. Record the returned `sandbox_id` and use it in place of `dev`. Check observed state and readiness before executing.
 
 Keep guest argv after `--`. Explicit environment entries override the file. Avoid secrets in arguments, output and logs. With `--json`, exec stdout and stderr bytes are Base64. Preserve the guest exit status. Never replay a command or terminal input after an unknown result.
 
@@ -36,7 +36,7 @@ Forward only to loopback. The example exposes guest port 3000 on local port 8080
 hbx snapshot create dev --name before-change --wait --json
 hbx snapshot list --sandbox dev --json
 hbx snapshot get SNAPSHOT_ID --json
-hbx create restored --from-snapshot SNAPSHOT_ID --json
+hbx create restored --egress offline --from-snapshot SNAPSHOT_ID --json
 hbx stop dev
 hbx start dev
 ```

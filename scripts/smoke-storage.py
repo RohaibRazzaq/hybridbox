@@ -169,7 +169,7 @@ def run(args):
         lab.data.setdefault('create_intents', []).append(intent)
         lab.persist()  # Must precede POST, including recovery from a lost reply.
         created = lab.cli(
-            'create', name, '--no-wait', '--node', 'node-a', '--runtime', 'mac-vz',
+            'create', name, '--egress', 'offline', '--no-wait', '--node', 'node-a', '--runtime', 'mac-vz',
             '--environment', str(lab.path / 'environment.json'), '--cpu', '2',
             '--memory', '2048', '--disk', '1', '--mount', dataset + '=' + target,
             '--writable', '--idempotency-key', intent['idempotency_key'],

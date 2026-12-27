@@ -57,9 +57,9 @@ hbx agent --config .hbx/node/node.json \
 
 ```sh
 hbx nodes
-hbx create agent-linux --node linux-01 --runtime linux-firecracker \
+hbx create agent-linux --egress offline --node linux-01 --runtime linux-firecracker \
   --environment /absolute/path/env-linux.json --cpu 2 --memory 2048 --disk 4 --wait
-hbx create agent-mac --node mac-mini --runtime mac-vz \
+hbx create agent-mac --egress offline --node mac-mini --runtime mac-vz \
   --environment /absolute/path/env-mac.json --cpu 2 --memory 2048 --disk 4 --wait
 hbx exec agent-linux -- uname -m
 hbx exec agent-mac -- uname -m
@@ -80,7 +80,7 @@ hbx exec agent-mac -- uname -m
 | 写时复制磁盘 | 共享只读根镜像、有界可写层、种子盘（可选 XFS reflink） | APFS `clonefile(2)` 复制系统盘 |
 | 预热池 | 可选，`hbx agent --warm-pool-config FILE` | 可选，`hbx agent --warm-pool-config FILE` |
 | 停止后调整规格 | 1 个 vCPU 或不超过 32 的偶数；内存从 512 MiB 起，以 256 MiB 递增 | 内存从 512 MiB 起，以 256 MiB 递增，受节点预算约束 |
-| 创建者侧出网 | 无可用出网：`allow_public_internet` 与 L4 白名单会被拒绝（`400 unsafe_egress`），没有它们守护进程不放行任何目标 | 支持，策略中需设置 `allow_public_internet` 和/或 `l4_allowlist` |
+| 创建者侧出网 | `proxy_public_web: true` | `proxy_public_web: true` |
 | Type A 快照 | 创建与恢复 | 创建与恢复，包括恢复 Linux 节点上的快照 |
 
 ## 在 Linux 与 Mac 之间迁移工作
@@ -90,7 +90,7 @@ Type A 快照保存 `/workspace` 中文件的加密规范副本。在 Linux `amd
 ```sh
 hbx snapshot create agent-linux --name before-refactor --wait
 hbx snapshot list --json
-hbx create agent-mac-2 --node mac-mini --runtime mac-vz \
+hbx create agent-mac-2 --egress offline --node mac-mini --runtime mac-vz \
   --environment /absolute/path/env-mac.json --from-snapshot SNAPSHOT_ID --wait
 ```
 

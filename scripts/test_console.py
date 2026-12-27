@@ -413,7 +413,7 @@ class ServiceFixture(Fixture):
         self.addCleanup(budget_patch.stop)
 
     def body(self):
-        return {'name': 'created', 'node_id': 'node-one', 'request_id': 'request-123'}
+        return {'egress': {'mode': 'offline'}, 'name': 'created', 'node_id': 'node-one', 'request_id': 'request-123'}
 
     def assert_api(self, code, function, *args):
         with self.assertRaises(console.APIError) as caught:
@@ -526,6 +526,28 @@ class ServiceTest(ServiceFixture):
         self.assert_api('foreign_resource', self.app.execute, 'sbx-foreign', {'command': 'uname'})
         self.assert_api('foreign_resource', self.app.mounts, 'sbx-foreign')
         self.assertEqual(self.lab.calls, [])
+
+    def test_egress_choice_and_profile_isolation(self):
+        body = self.body()
+        del body['egress']
+        self.assert_api('egress_choice_required', self.app.create, body)
+        self.assert_api('egress_choice_required', self.app.create, dict(body, egress={'mode': 'host'}))
+        original = self.lab.cli
+        sentinel = 'https://user:synthetic@proxy.example:443'
+
+        def cli(*args, **kwargs):
+            if args[0] == 'egress':
+                self.assertEqual(args, ('egress', 'profile', '--stdin'))
+                self.assertEqual(kwargs['stdin'], sentinel)
+                return {'id': 'egp-example'}
+            return original(*args)
+        self.lab.cli = cli
+        self.assert_api('invalid_proxy', self.app.egress_profile, {'url': sentinel + '/subscription'})
+        profile = self.app.egress_profile({'url': sentinel})
+        self.app.create(dict(body, egress={'mode': 'relay', 'node_id': 'relay', 'profile_id': profile['id']}))
+        self.assertNotIn('synthetic', repr((self.lab.saved, self.lab.calls)))
+        args = next(a for a in self.lab.calls if a[0] == 'create')
+        self.assertEqual(args[args.index('--egress-profile') + 1], 'egp-example')
 
     def test_create_fixes_cpu_memory_disk_and_persists_intent_first(self):
         result = self.app.create(self.body())

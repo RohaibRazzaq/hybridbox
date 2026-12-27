@@ -13,6 +13,7 @@ import (
 
 	"github.com/SingularityX-Evolution/hybridbox/internal/client"
 	"github.com/SingularityX-Evolution/hybridbox/internal/egress"
+	"github.com/SingularityX-Evolution/hybridbox/internal/egress/clash"
 	"github.com/SingularityX-Evolution/hybridbox/internal/protocol"
 )
 
@@ -24,6 +25,7 @@ func readUpstream(path string) (*egress.Upstream, error) {
 	if err != nil {
 		return nil, errors.New("cannot read private upstream file")
 	}
+	defer clear(raw)
 	return egress.ParseUpstream(strings.TrimSpace(string(raw)))
 }
 
@@ -59,6 +61,13 @@ func runDaemon(a *app, ctx context.Context, args []string) error {
 	fs := a.flags("daemon")
 	// flag's parser echoes unrecognized arguments, which may contain a URL.
 	fs.SetOutput(io.Discard)
+	sub := fs.String("clash-subscription-file", "", "private file containing one HTTPS subscription URL")
+	binary := fs.String("mihomo", "", "absolute path to external mihomo")
+	digest := fs.String("mihomo-sha256", "", "trusted lowercase binary SHA256")
+	name := fs.String("name", "", "display name")
+	managed := fs.Bool("managed", false, "dedicated project relay with node mTLS")
+	endpoints := fs.String("relay-endpoints", "", "comma-separated validated IP:port list matching nft")
+	protected := fs.String("deny-hosts", "", "protected console and infrastructure hosts")
 	node := fs.String("node", "", "stable creator node ID")
 	relay := fs.String("derp-map", "", "HTTPS DERP map URL")
 	proxy := fs.String("upstream-file", "", "private file containing direct or one http://, https://, socks5:// or socks5h:// URL")
@@ -76,12 +85,21 @@ func runDaemon(a *app, ctx context.Context, args []string) error {
 		}
 		return usageError("invalid daemon options; see hbx daemon --help")
 	}
-	var explicitProxy bool
+	var explicitProxy, explicitSubscription bool
 	fs.Visit(func(f *flag.Flag) {
+		if f.Name == "clash-subscription-file" {
+			explicitSubscription = true
+		}
 		if f.Name == "upstream-file" {
 			explicitProxy = true
 		}
 	})
+	if explicitSubscription && *sub == "" {
+		return errors.New("private subscription path required")
+	}
+	if *sub != "" && (*managed || explicitProxy || *binary == "" || *digest == "" || *protected == "") || *sub == "" && (*binary != "" || *digest != "") {
+		return usageError("subscription needs --mihomo, --mihomo-sha256 and --deny-hosts and excludes other upstream flags")
+	}
 	if explicitProxy && *proxy == "" {
 		return errors.New("private upstream path required")
 	}
@@ -93,22 +111,40 @@ func runDaemon(a *app, ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
+	defer upstream.Clear()
 	c, cfg, err := a.open()
 	if err != nil {
 		return &cliError{3, errors.New("cannot open private client configuration")}
 	}
 	defer c.Close()
-	if cfg.Token == "" || cfg.NodeID != "" || cfg.KeyFile != "" {
+	if *managed {
+		if cfg.NodeID != *node || cfg.Token != "" || cfg.KeyFile == "" || explicitProxy || *endpoints == "" || *protected == "" {
+			return errors.New("managed relay requires dedicated node config, --deny-hosts and --relay-endpoints")
+		}
+	} else if cfg.Token == "" || cfg.NodeID != "" || cfg.KeyFile != "" {
 		return &cliError{3, errors.New("daemon requires an hbx user login")}
 	}
 	keyPath, err := a.daemonKeyPath(*node)
 	if err != nil {
 		return err
 	}
-	d := egress.Daemon{
+	origin, _ := url.Parse(cfg.URL)
+	deny := []string{origin.Hostname()}
+	if *protected != "" {
+		deny = append(deny, strings.Split(*protected, ",")...)
+	}
+	d := egress.Daemon{Name: *name, Managed: *managed, Protected: deny, Endpoints: strings.Split(*endpoints, ","),
 		Control: c, NodeID: *node, DERPMapURL: *relay, Upstream: upstream,
 		KeyPath: keyPath,
 		Ready:   func(status egress.NodeStatus) { _ = a.print(status) },
+	}
+	if *sub != "" {
+		raw, err := client.ReadPrivateFile(*sub, 4096)
+		if err != nil {
+			return errors.New("cannot read private subscription file")
+		}
+		defer clear(raw)
+		return clash.Run(ctx, &d, string(raw), *binary, *digest)
 	}
 	return d.Run(ctx)
 }

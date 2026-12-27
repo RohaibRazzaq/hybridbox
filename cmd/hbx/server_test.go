@@ -111,7 +111,7 @@ func TestLoginEnrollmentAndCatalogWithRealTLS(t *testing.T) {
 	if e = os.WriteFile(envFile, data, 0600); e != nil {
 		t.Fatal(e)
 	}
-	args := []string{"create", "--no-wait", "research", "--node", "studio", "--runtime", "mac-vz", "--environment", envFile, "--idempotency-key", "same-create-key"}
+	args := []string{"create", "--egress", "offline", "--no-wait", "research", "--node", "studio", "--runtime", "mac-vz", "--environment", envFile, "--idempotency-key", "same-create-key"}
 	first, e := call(args, "")
 	if e != nil {
 		t.Fatal(e)

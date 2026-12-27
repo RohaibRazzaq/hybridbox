@@ -605,3 +605,9 @@ legend { padding: 0; font-weight: 600; }
 @media (max-width: 700px) { .toast { bottom: calc(68px + env(safe-area-inset-bottom)); } .palette { --top: 12px; } .progress { flex-direction: column; } }
 @media (max-width: 700px) { .palette-item { grid-template-columns: minmax(0, 1fr) 150px; } .palette-item kbd { display: none; } }
 @media (pointer: coarse) { .palette-item { min-height: 44px; } .palette-item kbd, .toast kbd { display: none; } }
+
+.egress-choice { border: 1px solid var(--line); border-radius: 8px; padding: 10px 14px; min-width: 0; margin: 12px 0; }
+.egress-choice label { display: flex; gap: 8px; align-items: center; margin: 8px 0; cursor: pointer; }
+.egress-choice input[type=radio] { width: 16px; height: 16px; margin: 0; }
+.egress-choice code { font-size: 12px; overflow-wrap: anywhere; }
+#create-dialog { max-height: 90vh; overflow-y: auto; }

@@ -456,3 +456,19 @@ func TestJailRootVerificationUsesFileIdentityAndExactProcessID(t *testing.T) {
 		t.Fatal("process accepted without command-line proof")
 	}
 }
+
+func TestTunnelWithoutHostRouting(t *testing.T) {
+	for _, mode := range []protocol.EgressMode{protocol.EgressModeCreator, protocol.EgressModeRelay} {
+		p := &protocol.NetworkPolicy{EgressMode: mode, EgressNodeID: "exit", ProxyPublicWeb: true}
+		if mode == protocol.EgressModeRelay {
+			p.EgressProfileID = "egp-example"
+		}
+		if err := (&Helper{}).validateNetwork(p); err != nil {
+			t.Fatal(err)
+		}
+		offline := &protocol.NetworkPolicy{EgressMode: protocol.EgressModeDisabled}
+		if routedPolicy(p) || strings.Contains(namespaceRules(p)+rootRules("test", "veth", "peer", p), "masquerade") || namespaceRules(p) != namespaceRules(offline) || rootRules("test", "veth", "peer", p) != rootRules("test", "veth", "peer", offline) {
+			t.Fatal("tunnel changed host or namespace firewall")
+		}
+	}
+}
