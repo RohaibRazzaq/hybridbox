@@ -32,6 +32,15 @@ func TestDaemonHelpAndRedaction(t *testing.T) {
 		}
 	}
 }
+
+func TestDaemonEmptySubscription(t *testing.T) {
+	var out bytes.Buffer
+	err := run(t.Context(), []string{"daemon", "--clash-subscription-file="}, nil, &out, &out)
+	if err == nil || !strings.Contains(err.Error(), "private subscription path required") {
+		t.Fatal(err)
+	}
+}
+
 func TestDaemonPrivateUpstream(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "upstream")
 	if err := client.WritePrivateFile(path, []byte("socks5h://user:pass@127.0.0.1:7891\n")); err != nil {

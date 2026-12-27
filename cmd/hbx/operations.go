@@ -154,11 +154,7 @@ func (a *app) create(ctx context.Context, args []string) error {
 		}
 		*runtime = names[0]
 	}
-	policy, e := a.choice(ctx, c, *mode, *exitNode, *file, *profile, *idem)
-	if e != nil {
-		return e
-	}
-	b := protocol.Sandbox{NetworkPolicy: policy, Name: name, FromSnapshotID: fromSnapshot, NodeID: n.ID, Runtime: *runtime, Environment: env, Resources: protocol.Resources{VCPU: *cpu, MemoryMiB: *memory, DiskGiB: *disk}, TrustedLab: *trusted}
+	b := protocol.Sandbox{Name: name, FromSnapshotID: fromSnapshot, NodeID: n.ID, Runtime: *runtime, Environment: env, Resources: protocol.Resources{VCPU: *cpu, MemoryMiB: *memory, DiskGiB: *disk}, TrustedLab: *trusted}
 	for _, v := range mounts {
 		parts := strings.SplitN(v, "=", 2)
 		if len(parts) != 2 {
@@ -169,6 +165,11 @@ func (a *app) create(ctx context.Context, args []string) error {
 	if *idem == "" {
 		*idem = protocol.NewID("request")
 	}
+	policy, e := a.choice(ctx, c, *mode, *exitNode, *file, *profile, *idem)
+	if e != nil {
+		return e
+	}
+	b.NetworkPolicy = policy
 	var op protocol.Operation
 	if e = c.Do(ctx, "POST", "/v1/sandboxes", b, &op, *idem); e != nil {
 		return fmt.Errorf("create request %s: %w", *idem, e)

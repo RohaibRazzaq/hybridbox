@@ -85,12 +85,18 @@ func runDaemon(a *app, ctx context.Context, args []string) error {
 		}
 		return usageError("invalid daemon options; see hbx daemon --help")
 	}
-	var explicitProxy bool
+	var explicitProxy, explicitSubscription bool
 	fs.Visit(func(f *flag.Flag) {
+		if f.Name == "clash-subscription-file" {
+			explicitSubscription = true
+		}
 		if f.Name == "upstream-file" {
 			explicitProxy = true
 		}
 	})
+	if explicitSubscription && *sub == "" {
+		return errors.New("private subscription path required")
+	}
 	if *sub != "" && (*managed || explicitProxy || *binary == "" || *digest == "" || *protected == "") || *sub == "" && (*binary != "" || *digest != "") {
 		return usageError("subscription needs --mihomo, --mihomo-sha256 and --deny-hosts and excludes other upstream flags")
 	}

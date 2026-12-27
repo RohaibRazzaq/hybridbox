@@ -142,6 +142,10 @@ class APIError(Exception):
 
 
 SIZING_ERRORS = {
+    'egress_denied': '出口不可用，请检查节点和代理配置权限。',
+    'egress_mode_unavailable': '请升级计算节点 Agent 或选择离线。',
+    'egress_daemon_outdated': '请升级出口设备上的 hbx daemon。',
+    'egress_choice_required': '请选择网络出口。',
     'invalid_resources': 'CPU 或内存规格无效。内存至少为 512 MiB，按 256 MiB 递增。',
     'resource_sizing_unavailable': '该节点尚未支持自定义规格。请升级节点 Agent，Linux 节点还需升级 Host Helper。',
     'capacity_unavailable': '节点未上报最新容量，请等待节点就绪后重试。',

@@ -156,9 +156,9 @@ async function loadExits() {
   if (epoch !== exitLoad) return;
   const choices = [];
   for (const n of Array.isArray(nodes) ? nodes : []) {
-    if (n.status?.state === 'revoked' || !n.features?.includes('proxy_public_web')) continue;
+    if (!n.status || n.status.state === 'revoked' || !n.features?.includes('proxy_public_web')) continue;
     if (n.status.mode === 'relay') { if (n.status.state === 'connected' && !relayID) relayID = n.node_id; continue; }
-    const option = el('option', '', [n.name || n.node_id, n.os, n.arch, n.status.proxy_kind, n.status.state].join(' · '));
+    const option = el('option', '', [n.name || n.node_id, n.os, n.arch, n.status.proxy_kind, t(n.status.state === 'connected' ? 'node.state.online' : 'node.state.offline')].filter(Boolean).join(' · '));
     option.value = n.node_id; choices.push(option);
   }
   if (!choices.length) { const empty = el('option', '', t('create.egress.none')); empty.value = ''; choices.push(empty); }
@@ -2669,7 +2669,15 @@ $('create-form').addEventListener('submit', async event => {
   event.preventDefault(); const button = $('create-submit'); if (button.disabled || !canSubmitCreate()) return; button.disabled = true; app.createSubmitting = true; $('create-close').disabled = true; $('create-cancel').disabled = true; text('create-submit', t('common.sending')); $('create-error').hidden = true;
   try { const name = $('vm-name').value.trim(); const nodeID = $('vm-node').value; const sizing = readSizing('create', creationSizing()); const egress = exitChoice();
     if (egress.mode === 'relay') {
-      if (!sealedExit) sealedExit = (await api('/api/egress/profiles', {url: $('exit-url').value.trim()})).id;
+      if (!sealedExit) {
+        const epoch = exitLoad;
+        $('exit-url').disabled = true;
+        try {
+          const profile = await api('/api/egress/profiles', {url: $('exit-url').value.trim()});
+          if (epoch !== exitLoad || !canWrite()) return;
+          sealedExit = profile.id;
+        } finally { $('exit-url').disabled = false; }
+      }
       $('exit-url').value = '';
       egress.profile_id = sealedExit;
     }

@@ -72,6 +72,9 @@ func TestEgressRelayMaterialBoundToGrant(t *testing.T) {
 	if again := decode[egress.Profile](t, status, raw, 200); again != p {
 		t.Fatal("profile retry changed")
 	}
+	if status, _ := f.request(f.client, f.alice, "POST", "/v1/egress/profiles", "profile-retry", egress.ProfileRequest{URL: []byte("https://other.example:443")}); status != 409 {
+		t.Fatal("profile replacement was not refused", status)
+	}
 	record, err := get[sealedProfile](db, "egress-profile", p.ID)
 	if err != nil || record.Owner != "alice" || len(record.Sealed) == 0 {
 		t.Fatal("missing sealed profile")
@@ -156,5 +159,58 @@ func TestEgressRelayMaterialBoundToGrant(t *testing.T) {
 	}
 	if status, _ := f.request(device, "", "POST", path, "", req); status != 403 {
 		t.Fatal("revoked grant accepted")
+	}
+}
+
+func TestEgressOwnerExceptionAndStoppedMigration(t *testing.T) {
+	f := newFixture(t, "operator")
+	n, c := f.readyNode()
+	f.s.cfg.AllowNodePublicEgressProjects = []string{n.Project}
+	b := spec(n.ID, "host")
+	b.NetworkPolicy.EgressMode = protocol.EgressModeHost
+	for _, tc := range []struct {
+		actor string
+		want  int
+	}{{f.bob, 400}, {f.alice, 409}} {
+		status, _ := f.request(f.client, tc.actor, "POST", "/v1/sandboxes", "host-request", b)
+		if status != tc.want {
+			t.Fatal("host gate", status)
+		}
+	}
+	workloadNode(t, f, n, c)
+	db := f.s.store.db
+	current, err := get[protocol.Node](db, "node", n.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	current.Status.EgressModes = append(current.Status.EgressModes, protocol.EgressModeHost)
+	if err = put(db, "node", n.ID, current); err != nil {
+		t.Fatal(err)
+	}
+	status, raw := f.request(f.client, f.alice, "POST", "/v1/sandboxes", "host-request", b)
+	decode[protocol.Operation](t, status, raw, 202)
+	b.NetworkPolicy = nil
+	b.ID = "sbx-legacy"
+	b.Project = n.Project
+	b.Owner = "alice"
+	b.Observed = "stopped"
+	b.Desired = "stopped"
+	b.Generation = 4
+	b.Revision = 7
+	if err = put(db, "sandbox", b.ID, b); err != nil {
+		t.Fatal(err)
+	}
+	exit := protocol.Node{ID: "offline-laptop", Role: protocol.NodeRoleEgressOnly, Owner: b.Owner, Project: b.Project, ComputeQuota: new(int)}
+	if err = put(db, "node", exit.ID, exit); err != nil {
+		t.Fatal(err)
+	}
+	if err = put(db, "egress-session", exit.ID, daemonLease{Features: []string{"proxy_public_web"}}); err != nil {
+		t.Fatal(err)
+	}
+	status, raw = f.request(f.client, f.alice, "POST", "/v1/egress/set", "", map[string]any{"sandbox_id": b.ID, "revision": b.Revision, "creator": exit.ID})
+	decode[map[string]bool](t, status, raw, 200)
+	updated, err := get[protocol.Sandbox](db, "sandbox", b.ID)
+	if err != nil || updated.Generation != 5 || updated.Revision != 8 || updated.Desired != "stopped" || updated.NetworkPolicy == nil || updated.NetworkPolicy.EgressNodeID != exit.ID || !updated.NetworkPolicy.ProxyPublicWeb {
+		t.Fatal("incorrect migration")
 	}
 }

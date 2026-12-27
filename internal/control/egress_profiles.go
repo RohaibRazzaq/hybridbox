@@ -4,9 +4,7 @@ import (
 	"crypto/aes"
 	"crypto/cipher"
 	"crypto/subtle"
-	"database/sql"
 	"encoding/json"
-	"errors"
 	"net/http"
 	"slices"
 	"time"
@@ -150,19 +148,6 @@ func (h creatorPolicy) profile(w http.ResponseWriter, r *http.Request, a actor) 
 		}
 		scope, _ := json.Marshal([]string{a.project, a.subject, key})
 		p.ID = "egp-" + hash(string(scope))[:40]
-		old, err := get[sealedProfile](h.s.store.db, "egress-profile", p.ID)
-		if err == nil {
-			raw, err := old.open(m.kek)
-			defer clear(raw)
-			if err != nil || old.Owner != a.subject || old.Project != a.project || subtle.ConstantTimeCompare(req.URL, raw) != 1 {
-				return fail(409, "idempotency_conflict", "profile request changed")
-			}
-			write(w, 200, egress.Profile{ID: old.ID, Kind: old.Kind, HostFingerprint: old.Fingerprint})
-			return nil
-		}
-		if !errors.Is(err, sql.ErrNoRows) {
-			return databaseUnavailable()
-		}
 	}
 	key, err := snapshot.GenerateDEK()
 	if err != nil {
@@ -178,16 +163,41 @@ func (h creatorPolicy) profile(w http.ResponseWriter, r *http.Request, a actor) 
 		return egressDenied()
 	}
 	p.Sealed = box.Seal(nil, nil, req.URL, p.aad())
+	data, err := json.Marshal(p)
+	if err != nil {
+		return err
+	}
+	status := http.StatusCreated
 	err = h.s.tx(func(tx *storeTx) error {
-		if err := put(tx, "egress-profile", p.ID, p); err != nil {
+		// A racing retry must never replace the upstream of a bound profile.
+		result, err := tx.Exec("INSERT INTO objects(kind,id,data) VALUES($1,$2,$3) ON CONFLICT(kind,id) DO NOTHING", "egress-profile", p.ID, data)
+		if err != nil {
 			return err
+		}
+		count, err := result.RowsAffected()
+		if err != nil {
+			return err
+		}
+		if count == 0 {
+			old, err := get[sealedProfile](tx, "egress-profile", p.ID)
+			if err != nil {
+				return databaseUnavailable()
+			}
+			raw, err := old.open(m.kek)
+			defer clear(raw)
+			if err != nil || old.Owner != a.subject || old.Project != a.project || subtle.ConstantTimeCompare(req.URL, raw) != 1 {
+				return fail(409, "idempotency_conflict", "profile request changed")
+			}
+			status = http.StatusOK
+			p = old
+			return nil
 		}
 		return h.s.audit(tx, a.subject, "egress.profile.create", p.ID)
 	})
 	if err != nil {
 		return err
 	}
-	write(w, 201, egress.Profile{ID: p.ID, Kind: p.Kind, HostFingerprint: p.Fingerprint})
+	write(w, status, egress.Profile{ID: p.ID, Kind: p.Kind, HostFingerprint: p.Fingerprint})
 	return nil
 }
 
